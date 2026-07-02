@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly IRecorderAdapter _recorder;
     private readonly DispatcherTimer _timer;
     private MeetingSession? _currentSession;
+    private MeetingLifecycleState _lastLifecycleState = MeetingLifecycleState.Idle;
 
     public MainWindow()
     {
@@ -52,7 +53,7 @@ public partial class MainWindow : Window
 
         MeetingStatusText.Text = snapshot.IsMeetingActive
             ? $"状态：检测到会议 - {snapshot.MatchedAppName}"
-            : $"状态：{transition.State}";
+            : $"状态：{FormatLifecycleState(transition.State)}";
         CandidateText.Text = BuildCandidateText(snapshot);
 
         if (transition.Started)
@@ -60,10 +61,18 @@ public partial class MainWindow : Window
             AppendLog($"检测到会议开始：{snapshot.MatchedAppName}");
         }
 
+        if (transition.State == MeetingLifecycleState.EndingGracePeriod &&
+            _lastLifecycleState != MeetingLifecycleState.EndingGracePeriod)
+        {
+            AppendLog("会议活动消失，进入疑似结束确认期。");
+        }
+
         if (transition.Ended)
         {
             AppendLog("检测到会议结束。首版不会自动停止手动录音，请按需点击停止。");
         }
+
+        _lastLifecycleState = transition.State;
     }
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
@@ -146,8 +155,20 @@ public partial class MainWindow : Window
                 return $"{item.ProcessName}({item.ProcessId})：{title}";
             });
 
-        return "候选进程：" + string.Join("；", items);
+        var prefix = snapshot.IsMeetingActive
+            ? "会议进程："
+            : "候选进程（未达到会议激活条件）：";
+
+        return prefix + string.Join("；", items);
     }
+
+    private static string FormatLifecycleState(MeetingLifecycleState state) =>
+        state switch
+        {
+            MeetingLifecycleState.Active => "会议进行中",
+            MeetingLifecycleState.EndingGracePeriod => "疑似会议结束，等待确认",
+            _ => "未检测到会议"
+        };
 
     private static AppSettings LoadSettings()
     {
