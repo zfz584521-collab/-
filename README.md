@@ -28,13 +28,13 @@ tests/MeetingMinutes.Tests      单元测试
 - .NET 8 SDK
 - 可选：腾讯会议、钉钉会议客户端
 
-当前机器只检测到 .NET runtime，没有 .NET SDK。安装 SDK 后可执行：
+本项目支持把 .NET 8 SDK 安装在项目内 `.dotnet/` 目录。准备好 SDK 后可执行：
 
 ```powershell
-dotnet restore
-dotnet build
-dotnet test
-dotnet run --project src/MeetingMinutes.App
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\dev.ps1 restore
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\dev.ps1 build
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\dev.ps1 test
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\dev.ps1 run
 ```
 
 ## 首版使用方式
@@ -48,4 +48,3 @@ dotnet run --project src/MeetingMinutes.App
 ## 重要说明
 
 仅靠会议室电脑录到的混音，无法 100% 自动识别每个真实参会人的姓名。首版先提供说话人分离接口和人工姓名映射设计，后续可结合会议字幕、参会人列表或活动发言人数据增强。
-
