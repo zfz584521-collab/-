@@ -53,8 +53,16 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
 
     private static bool MatchesTitle(MeetingAppRule rule, string title) =>
         !string.IsNullOrWhiteSpace(title) &&
+        !IsExcludedTitle(rule, title) &&
         rule.WindowTitleKeywords.Any(keyword =>
             title.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+
+    public static bool MatchesTitleForTest(MeetingAppRule rule, string title) =>
+        MatchesTitle(rule, title);
+
+    private static bool IsExcludedTitle(MeetingAppRule rule, string title) =>
+        rule.ExcludedWindowTitles.Any(excluded =>
+            string.Equals(title.Trim(), excluded, StringComparison.OrdinalIgnoreCase));
 
     private static List<MeetingWindowInfo> GetProcessWindows()
     {

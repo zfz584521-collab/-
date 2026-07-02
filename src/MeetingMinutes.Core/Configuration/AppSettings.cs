@@ -22,6 +22,7 @@ public sealed class MeetingAppRule
     public List<string> ProcessNames { get; set; } = [];
     public List<string> ActiveProcessNames { get; set; } = [];
     public List<string> WindowTitleKeywords { get; set; } = [];
+    public List<string> ExcludedWindowTitles { get; set; } = [];
 }
 
 public sealed class RecordingOptions
