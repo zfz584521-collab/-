@@ -20,6 +20,7 @@ public sealed class MeetingAppRule
 {
     public string Name { get; set; } = "";
     public List<string> ProcessNames { get; set; } = [];
+    public List<string> ActiveProcessNames { get; set; } = [];
     public List<string> WindowTitleKeywords { get; set; } = [];
 }
 
@@ -63,4 +64,3 @@ public sealed class DeliveryTargetOptions
     public string? Secret { get; set; }
     public bool Enabled { get; set; } = false;
 }
-
