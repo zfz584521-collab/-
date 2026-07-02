@@ -82,7 +82,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             AppendLog($"开始录音失败：{ex.Message}");
-            MessageBox.Show(ex.Message, "开始录音失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            System.Windows.MessageBox.Show(ex.Message, "开始录音失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -113,7 +113,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             AppendLog($"停止录音失败：{ex.Message}");
-            MessageBox.Show(ex.Message, "停止录音失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            System.Windows.MessageBox.Show(ex.Message, "停止录音失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

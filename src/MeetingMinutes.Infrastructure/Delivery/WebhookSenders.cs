@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using MeetingMinutes.Core.Delivery;
 
@@ -6,6 +7,11 @@ namespace MeetingMinutes.Infrastructure.Delivery;
 
 public abstract class JsonWebhookSender : IWebhookSender
 {
+    protected static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     private readonly HttpClient _httpClient;
 
     protected JsonWebhookSender(HttpClient httpClient)
@@ -41,7 +47,7 @@ public sealed class DingTalkWebhookSender : JsonWebhookSender
                 title = message.Title,
                 text = message.Markdown
             }
-        });
+        }, JsonOptions);
 }
 
 public sealed class FeishuWebhookSender : JsonWebhookSender
@@ -71,7 +77,7 @@ public sealed class FeishuWebhookSender : JsonWebhookSender
                     }
                 }
             }
-        });
+        }, JsonOptions);
 }
 
 public sealed class WeComWebhookSender : JsonWebhookSender
@@ -90,6 +96,5 @@ public sealed class WeComWebhookSender : JsonWebhookSender
             {
                 content = $"# {message.Title}\n\n{message.Markdown}"
             }
-        });
+        }, JsonOptions);
 }
-

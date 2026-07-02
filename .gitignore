@@ -10,4 +10,7 @@ TestResults/
 recordings/
 local.settings.json
 appsettings.Development.json
-
+.dotnet/
+.dotnet-cli/
+.nuget/
+dotnet-install.ps1
