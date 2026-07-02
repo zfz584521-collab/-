@@ -14,10 +14,12 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
         {
             using (process)
             {
+                int processId;
                 string processName;
                 string title;
                 try
                 {
+                    processId = process.Id;
                     processName = process.ProcessName;
                     title = process.MainWindowTitle ?? "";
                 }
@@ -38,9 +40,10 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
                         continue;
                     }
 
+                    windows.Add(new MeetingWindowInfo(processId, processName, title));
+
                     if (rule.WindowTitleKeywords.Count == 0 || MatchesTitle(rule, title))
                     {
-                        windows.Add(new MeetingWindowInfo(processName, title));
                         return new MeetingDetectionSnapshot(DateTimeOffset.Now, true, rule.Name, windows);
                     }
                 }
@@ -58,4 +61,3 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
         rule.WindowTitleKeywords.Any(keyword =>
             title.Contains(keyword, StringComparison.OrdinalIgnoreCase));
 }
-

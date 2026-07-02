@@ -7,6 +7,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -36,7 +37,17 @@
             </Grid>
         </Border>
 
-        <GroupBox Grid.Row="2" Header="运行日志">
+        <Border Grid.Row="2" BorderBrush="#D8DDE8" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock Text="检测诊断" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <TextBlock x:Name="CandidateText"
+                           Text="候选进程：-"
+                           Foreground="#586070"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <GroupBox Grid.Row="3" Header="运行日志">
             <TextBox x:Name="LogTextBox"
                      IsReadOnly="True"
                      AcceptsReturn="True"
@@ -45,8 +56,7 @@
                      FontFamily="Consolas" />
         </GroupBox>
 
-        <TextBlock Grid.Row="3" Text="首版自动检测只展示状态，不自动开始录音；避免误录，正式启用前需确认策略。"
+        <TextBlock Grid.Row="4" Text="首版自动检测只展示状态，不自动开始录音；避免误录，正式启用前需确认策略。"
                    Foreground="#8A4B00" Margin="0,12,0,0" />
     </Grid>
 </Window>
-

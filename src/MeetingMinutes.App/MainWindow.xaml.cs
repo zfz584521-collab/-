@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         MeetingStatusText.Text = snapshot.IsMeetingActive
             ? $"状态：检测到会议 - {snapshot.MatchedAppName}"
             : $"状态：{transition.State}";
+        CandidateText.Text = BuildCandidateText(snapshot);
 
         if (transition.Started)
         {
@@ -128,6 +129,24 @@ public partial class MainWindow : Window
     {
         LogTextBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
         LogTextBox.ScrollToEnd();
+    }
+
+    private static string BuildCandidateText(MeetingDetectionSnapshot snapshot)
+    {
+        if (snapshot.Windows.Count == 0)
+        {
+            return "候选进程：-";
+        }
+
+        var items = snapshot.Windows
+            .Take(8)
+            .Select(item =>
+            {
+                var title = string.IsNullOrWhiteSpace(item.WindowTitle) ? "无窗口标题" : item.WindowTitle;
+                return $"{item.ProcessName}({item.ProcessId})：{title}";
+            });
+
+        return "候选进程：" + string.Join("；", items);
     }
 
     private static AppSettings LoadSettings()

@@ -2,7 +2,7 @@ using MeetingMinutes.Core.Configuration;
 
 namespace MeetingMinutes.Core.Detection;
 
-public sealed record MeetingWindowInfo(string ProcessName, string WindowTitle);
+public sealed record MeetingWindowInfo(int ProcessId, string ProcessName, string WindowTitle);
 
 public sealed record MeetingDetectionSnapshot(
     DateTimeOffset CheckedAt,
@@ -18,4 +18,3 @@ public interface IMeetingDetector
 {
     MeetingDetectionSnapshot Detect(IReadOnlyList<MeetingAppRule> rules);
 }
-
