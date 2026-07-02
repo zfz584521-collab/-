@@ -1,0 +1,66 @@
+namespace MeetingMinutes.Core.Configuration;
+
+public sealed class AppSettings
+{
+    public DetectionOptions Detection { get; set; } = new();
+    public RecordingOptions Recording { get; set; } = new();
+    public AsrOptions Asr { get; set; } = new();
+    public LlmOptions Llm { get; set; } = new();
+    public DeliveryOptions Delivery { get; set; } = new();
+}
+
+public sealed class DetectionOptions
+{
+    public int PollIntervalSeconds { get; set; } = 5;
+    public int EndGracePeriodSeconds { get; set; } = 60;
+    public List<MeetingAppRule> Apps { get; set; } = [];
+}
+
+public sealed class MeetingAppRule
+{
+    public string Name { get; set; } = "";
+    public List<string> ProcessNames { get; set; } = [];
+    public List<string> WindowTitleKeywords { get; set; } = [];
+}
+
+public sealed class RecordingOptions
+{
+    public string OutputRoot { get; set; } = "recordings";
+    public bool RecordSystemAudio { get; set; } = true;
+    public bool RecordMicrophone { get; set; } = true;
+    public string? MicrophoneDeviceName { get; set; }
+}
+
+public sealed class AsrOptions
+{
+    public string Provider { get; set; } = "placeholder";
+    public string Model { get; set; } = "sensevoice-small";
+    public string? Endpoint { get; set; }
+    public string? ApiKey { get; set; }
+}
+
+public sealed class LlmOptions
+{
+    public string Provider { get; set; } = "openai-compatible";
+    public string BaseUrl { get; set; } = "https://api.deepseek.com";
+    public string Model { get; set; } = "deepseek-chat";
+    public string? ApiKey { get; set; }
+    public double Temperature { get; set; } = 0.2;
+    public int TimeoutSeconds { get; set; } = 120;
+}
+
+public sealed class DeliveryOptions
+{
+    public bool RequireReviewBeforeSend { get; set; } = true;
+    public List<DeliveryTargetOptions> Targets { get; set; } = [];
+}
+
+public sealed class DeliveryTargetOptions
+{
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "dingtalk";
+    public string WebhookUrl { get; set; } = "";
+    public string? Secret { get; set; }
+    public bool Enabled { get; set; } = false;
+}
+

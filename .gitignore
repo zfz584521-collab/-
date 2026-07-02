@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+.vscode/
+TestResults/
+*.user
+*.suo
+*.log
+*.tmp
+recordings/
+local.settings.json
+appsettings.Development.json
+
