@@ -11,10 +11,11 @@ public sealed class MeetingStateMachineTests
         var machine = new MeetingStateMachine(TimeSpan.FromSeconds(60));
         var now = DateTimeOffset.Parse("2026-07-02T10:00:00+08:00");
 
-        var transition = machine.Apply(new MeetingDetectionSnapshot(now, true, "腾讯会议", []));
+        var transition = machine.Apply(new MeetingDetectionSnapshot(now, true, "TencentMeeting", []));
 
         Assert.True(transition.Started);
         Assert.False(transition.Ended);
+        Assert.False(transition.Recovered);
         Assert.Equal(MeetingLifecycleState.Active, transition.State);
     }
 
@@ -24,12 +25,30 @@ public sealed class MeetingStateMachineTests
         var machine = new MeetingStateMachine(TimeSpan.FromSeconds(60));
         var now = DateTimeOffset.Parse("2026-07-02T10:00:00+08:00");
 
-        machine.Apply(new MeetingDetectionSnapshot(now, true, "钉钉会议", []));
+        machine.Apply(new MeetingDetectionSnapshot(now, true, "DingTalkMeeting", []));
         machine.Apply(MeetingDetectionSnapshot.Inactive(now.AddSeconds(10)));
         var transition = machine.Apply(MeetingDetectionSnapshot.Inactive(now.AddSeconds(61)));
 
         Assert.True(transition.Ended);
+        Assert.False(transition.Started);
+        Assert.False(transition.Recovered);
         Assert.Equal(MeetingLifecycleState.Idle, transition.State);
+    }
+
+    [Fact]
+    public void Apply_Recovers_WhenActiveReturnsDuringGracePeriod()
+    {
+        var machine = new MeetingStateMachine(TimeSpan.FromSeconds(60));
+        var now = DateTimeOffset.Parse("2026-07-02T10:00:00+08:00");
+
+        machine.Apply(new MeetingDetectionSnapshot(now, true, "TencentMeeting", []));
+        machine.Apply(MeetingDetectionSnapshot.Inactive(now.AddSeconds(10)));
+        var transition = machine.Apply(new MeetingDetectionSnapshot(now.AddSeconds(20), true, "TencentMeeting", []));
+
+        Assert.False(transition.Started);
+        Assert.False(transition.Ended);
+        Assert.True(transition.Recovered);
+        Assert.Equal(MeetingLifecycleState.Active, transition.State);
     }
 }
 

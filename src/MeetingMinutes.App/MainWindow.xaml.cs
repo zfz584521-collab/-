@@ -60,6 +60,10 @@ public partial class MainWindow : Window
         {
             AppendLog($"检测到会议开始：{snapshot.MatchedAppName}");
         }
+        else if (transition.Recovered)
+        {
+            AppendLog("会议活动恢复，继续视为同一场会议。");
+        }
 
         if (transition.State == MeetingLifecycleState.EndingGracePeriod &&
             _lastLifecycleState != MeetingLifecycleState.EndingGracePeriod)

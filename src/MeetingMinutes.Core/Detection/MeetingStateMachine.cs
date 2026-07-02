@@ -11,6 +11,7 @@ public sealed record MeetingStateTransition(
     MeetingLifecycleState State,
     bool Started,
     bool Ended,
+    bool Recovered,
     DateTimeOffset? ActiveSince,
     DateTimeOffset? LastActiveAt);
 
@@ -30,6 +31,7 @@ public sealed class MeetingStateMachine
     {
         var started = false;
         var ended = false;
+        var recovered = false;
 
         if (snapshot.IsMeetingActive)
         {
@@ -38,16 +40,20 @@ public sealed class MeetingStateMachine
                 started = true;
                 _activeSince = snapshot.CheckedAt;
             }
+            else if (_state == MeetingLifecycleState.EndingGracePeriod)
+            {
+                recovered = true;
+            }
 
             _state = MeetingLifecycleState.Active;
             _lastActiveAt = snapshot.CheckedAt;
-            return Transition(started, ended);
+            return Transition(started, ended, recovered);
         }
 
         if (_state == MeetingLifecycleState.Active)
         {
             _state = MeetingLifecycleState.EndingGracePeriod;
-            return Transition(started, ended);
+            return Transition(started, ended, recovered);
         }
 
         if (_state == MeetingLifecycleState.EndingGracePeriod &&
@@ -60,10 +66,9 @@ public sealed class MeetingStateMachine
             _lastActiveAt = null;
         }
 
-        return Transition(started, ended);
+        return Transition(started, ended, recovered);
     }
 
-    private MeetingStateTransition Transition(bool started, bool ended) =>
-        new(_state, started, ended, _activeSince, _lastActiveAt);
+    private MeetingStateTransition Transition(bool started, bool ended, bool recovered) =>
+        new(_state, started, ended, recovered, _activeSince, _lastActiveAt);
 }
-
