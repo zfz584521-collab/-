@@ -1,0 +1,162 @@
+<Window x:Class="MeetingMinutes.App.ServiceConfigWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="服务配置" Height="620" Width="780"
+        MinHeight="560" MinWidth="720"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock Text="服务配置" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Text="填写 ASR、LLM 和群机器人 Webhook。保存后会写入 appsettings.json，并用于后续测试和发送。"
+                       Foreground="#586070"
+                       TextWrapping="Wrap"
+                       Margin="0,6,0,0" />
+            <TextBlock x:Name="ConfigPathText"
+                       Foreground="#586070"
+                       TextWrapping="Wrap"
+                       Margin="0,6,0,0" />
+        </StackPanel>
+
+        <TabControl Grid.Row="1">
+            <TabItem Header="ASR">
+                <Grid Margin="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="150" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Provider" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <ComboBox x:Name="AsrProviderComboBox" Grid.Row="0" Grid.Column="1" Height="28" Margin="0,0,0,10" IsEditable="True">
+                        <ComboBoxItem Content="placeholder" />
+                        <ComboBoxItem Content="openai-compatible" />
+                    </ComboBox>
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Endpoint" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="AsrEndpointTextBox" Grid.Row="1" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Model" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="AsrModelTextBox" Grid.Row="2" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="ApiKey" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="AsrApiKeyTextBox" Grid.Row="3" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="4"
+                               Grid.ColumnSpan="2"
+                               Text="Endpoint 可以填服务根地址、/v1 地址，或完整 /v1/audio/transcriptions 地址。Provider 为 placeholder 时不会请求真实 ASR。"
+                               Foreground="#586070"
+                               TextWrapping="Wrap" />
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="LLM">
+                <Grid Margin="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="150" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Provider" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <ComboBox x:Name="LlmProviderComboBox" Grid.Row="0" Grid.Column="1" Height="28" Margin="0,0,0,10" IsEditable="True">
+                        <ComboBoxItem Content="openai-compatible" />
+                    </ComboBox>
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="BaseUrl" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="LlmBaseUrlTextBox" Grid.Row="1" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Model" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="LlmModelTextBox" Grid.Row="2" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="ApiKey" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="LlmApiKeyTextBox" Grid.Row="3" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Temperature" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="LlmTemperatureTextBox" Grid.Row="4" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="TimeoutSeconds" VerticalAlignment="Center" Margin="0,0,12,10" />
+                    <TextBox x:Name="LlmTimeoutTextBox" Grid.Row="5" Grid.Column="1" Height="28" Margin="0,0,0,10" />
+
+                    <TextBlock Grid.Row="6"
+                               Grid.ColumnSpan="2"
+                               Text="BaseUrl 可以填服务根地址、/v1 地址，或完整 /v1/chat/completions 地址。ApiKey 为空时会回退本地纪要模板。"
+                               Foreground="#586070"
+                               TextWrapping="Wrap" />
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Webhook">
+                <Grid Margin="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <CheckBox x:Name="RequireReviewCheckBox"
+                                  Content="发送前人工确认"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,24,0" />
+                        <TextBlock Text="单条最大字符数" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBox x:Name="MaxMarkdownCharactersTextBox" Width="88" Height="26" />
+                    </StackPanel>
+
+                    <DataGrid x:Name="DeliveryTargetsGrid"
+                              Grid.Row="1"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="True"
+                              CanUserDeleteRows="True"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal">
+                        <DataGrid.Columns>
+                            <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled}" Width="58" />
+                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="130" />
+                            <DataGridTextColumn Header="类型" Binding="{Binding Type}" Width="100" />
+                            <DataGridTextColumn Header="WebhookUrl" Binding="{Binding WebhookUrl}" Width="*" />
+                            <DataGridTextColumn Header="Secret" Binding="{Binding Secret}" Width="150" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <TextBlock Grid.Row="2"
+                               Text="类型填写 dingtalk、feishu 或 wecom。钉钉/飞书可填写 Secret；企业微信通常不需要。可以一次只启用一个目标做验收。"
+                               Foreground="#586070"
+                               TextWrapping="Wrap"
+                               Margin="0,10,0,0" />
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <DockPanel Grid.Row="2" Margin="0,14,0,0">
+            <TextBlock x:Name="ValidationText"
+                       Foreground="#A04300"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       DockPanel.Dock="Left" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" Width="86" Height="32" Margin="0,0,10,0" Click="CancelButton_Click" />
+                <Button Content="保存" Width="96" Height="32" Click="SaveButton_Click" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

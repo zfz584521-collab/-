@@ -158,6 +158,11 @@ public partial class MainWindow : Window
         OpenConfigFile();
     }
 
+    private void ServiceConfigButton_Click(object sender, RoutedEventArgs e)
+    {
+        OpenServiceConfigWindow();
+    }
+
     private void CopyDiagnosticsButton_Click(object sender, RoutedEventArgs e)
     {
         CopyRedactedDiagnostics();
@@ -1013,6 +1018,39 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OpenServiceConfigWindow()
+    {
+        try
+        {
+            var window = new ServiceConfigWindow(_settings, _settingsPath)
+            {
+                Owner = this
+            };
+
+            if (window.ShowDialog() != true)
+            {
+                return;
+            }
+
+            ApplyServiceSettings(window.UpdatedSettings);
+            SaveSettings(_settingsPath, _settings);
+            AppendLog("服务配置已保存。后续“测试模型”“测试ASR音频”和发送纪要将使用新配置。");
+            LogConfigurationDiagnostics();
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"保存服务配置失败：{ex.Message}");
+            System.Windows.MessageBox.Show(ex.Message, "保存服务配置失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void ApplyServiceSettings(AppSettings updatedSettings)
+    {
+        _settings.Asr = updatedSettings.Asr;
+        _settings.Llm = updatedSettings.Llm;
+        _settings.Delivery = updatedSettings.Delivery;
+    }
+
     private void CopyRedactedDiagnostics()
     {
         try
@@ -1219,6 +1257,16 @@ public partial class MainWindow : Window
         {
             PropertyNameCaseInsensitive = true
         }) ?? new AppSettings();
+    }
+
+    private static void SaveSettings(string path, AppSettings settings)
+    {
+        var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
+        File.WriteAllText(path, json);
     }
 
     private interface IRecorderAdapter : IAsyncDisposable

@@ -65,6 +65,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <TextBlock Text="检测诊断" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,6" />
@@ -82,15 +83,22 @@
                         Height="28"
                         Margin="10,0,0,6"
                         Click="OpenConfigButton_Click" />
-                <Button x:Name="CopyDiagnosticsButton"
+                <Button x:Name="ServiceConfigButton"
                         Grid.Column="3"
+                        Content="服务配置"
+                        Width="82"
+                        Height="28"
+                        Margin="10,0,0,6"
+                        Click="ServiceConfigButton_Click" />
+                <Button x:Name="CopyDiagnosticsButton"
+                        Grid.Column="4"
                         Content="复制诊断"
                         Width="82"
                         Height="28"
                         Margin="10,0,0,6"
                         Click="CopyDiagnosticsButton_Click" />
                 <Button x:Name="RecordingDevicesButton"
-                        Grid.Column="4"
+                        Grid.Column="5"
                         Content="设备诊断"
                         Width="82"
                         Height="28"
@@ -98,7 +106,7 @@
                         Click="RecordingDevicesButton_Click" />
                 <TextBlock x:Name="CandidateText"
                            Grid.Row="1"
-                           Grid.ColumnSpan="5"
+                           Grid.ColumnSpan="6"
                            Text="候选进程：-"
                            Foreground="#586070"
                            TextWrapping="Wrap" />
