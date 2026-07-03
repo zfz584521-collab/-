@@ -30,6 +30,8 @@ public sealed class RecordingOptions
     public string OutputRoot { get; set; } = "recordings";
     public bool RecordSystemAudio { get; set; } = true;
     public bool RecordMicrophone { get; set; } = true;
+    public bool AutoStartOnMeetingDetected { get; set; } = false;
+    public bool AutoStopOnMeetingEnded { get; set; } = false;
     public string? MicrophoneDeviceName { get; set; }
 }
 
@@ -54,6 +56,7 @@ public sealed class LlmOptions
 public sealed class DeliveryOptions
 {
     public bool RequireReviewBeforeSend { get; set; } = true;
+    public int MaxMarkdownCharacters { get; set; } = 3500;
     public List<DeliveryTargetOptions> Targets { get; set; } = [];
 }
 

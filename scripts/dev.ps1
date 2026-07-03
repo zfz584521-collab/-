@@ -1,6 +1,6 @@
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("restore", "build", "test", "run")]
+    [ValidateSet("restore", "build", "test", "run", "package")]
     [string] $Command = "build"
 )
 
@@ -24,6 +24,7 @@ try {
         "build" { & $Dotnet build MeetingMinutes.sln --no-restore }
         "test" { & $Dotnet test MeetingMinutes.sln --no-restore }
         "run" { & $Dotnet run --project src\MeetingMinutes.App --no-build }
+        "package" { & (Join-Path $PSScriptRoot "package.ps1") }
     }
 
     if ($LASTEXITCODE -ne 0) {
@@ -33,4 +34,3 @@ try {
 finally {
     Pop-Location
 }
-

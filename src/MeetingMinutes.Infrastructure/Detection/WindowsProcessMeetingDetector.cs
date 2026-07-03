@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using MeetingMinutes.Core.Configuration;
 using MeetingMinutes.Core.Detection;
 
@@ -67,6 +69,7 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
     private static List<MeetingWindowInfo> GetProcessWindows()
     {
         var windows = new List<MeetingWindowInfo>();
+        var processNames = new Dictionary<int, string>();
 
         foreach (var process in Process.GetProcesses())
         {
@@ -76,6 +79,7 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
                 {
                     if (!string.IsNullOrWhiteSpace(process.ProcessName))
                     {
+                        processNames[process.Id] = process.ProcessName;
                         windows.Add(new MeetingWindowInfo(
                             process.Id,
                             process.ProcessName,
@@ -89,6 +93,72 @@ public sealed class WindowsProcessMeetingDetector : IMeetingDetector
             }
         }
 
+        foreach (var window in EnumerateTopLevelWindows(processNames))
+        {
+            windows.Add(window);
+        }
+
+        return windows
+            .GroupBy(item => new
+            {
+                item.ProcessId,
+                ProcessName = item.ProcessName.ToUpperInvariant(),
+                WindowTitle = item.WindowTitle.Trim()
+            })
+            .Select(group => group.First())
+            .ToList();
+    }
+
+    private static IEnumerable<MeetingWindowInfo> EnumerateTopLevelWindows(IReadOnlyDictionary<int, string> processNames)
+    {
+        var windows = new List<MeetingWindowInfo>();
+
+        EnumWindows((handle, _) =>
+        {
+            if (!IsWindowVisible(handle))
+            {
+                return true;
+            }
+
+            var length = GetWindowTextLength(handle);
+            if (length <= 0)
+            {
+                return true;
+            }
+
+            GetWindowThreadProcessId(handle, out var processId);
+            if (!processNames.TryGetValue((int)processId, out var processName))
+            {
+                return true;
+            }
+
+            var title = new StringBuilder(length + 1);
+            _ = GetWindowText(handle, title, title.Capacity);
+            if (!string.IsNullOrWhiteSpace(title.ToString()))
+            {
+                windows.Add(new MeetingWindowInfo((int)processId, processName, title.ToString()));
+            }
+
+            return true;
+        }, IntPtr.Zero);
+
         return windows;
     }
+
+    private delegate bool EnumWindowsProc(IntPtr handle, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr handle);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowTextLength(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
 }

@@ -52,9 +52,13 @@ public sealed class OpenAiCompatibleLlmProvider : ILLMProvider
     private string BuildChatUrl()
     {
         var baseUrl = _options.BaseUrl.TrimEnd('/');
+        if (baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+        {
+            return baseUrl;
+        }
+
         return baseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
             ? $"{baseUrl}/chat/completions"
             : $"{baseUrl}/v1/chat/completions";
     }
 }
-
