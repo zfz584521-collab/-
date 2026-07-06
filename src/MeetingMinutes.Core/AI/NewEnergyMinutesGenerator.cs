@@ -1,4 +1,5 @@
 using System.Text;
+using MeetingMinutes.Core.Configuration;
 using MeetingMinutes.Core.Meetings;
 
 namespace MeetingMinutes.Core.AI;
@@ -6,10 +7,12 @@ namespace MeetingMinutes.Core.AI;
 public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
 {
     private readonly ILLMProvider? _llmProvider;
+    private readonly LlmOptions _options;
 
-    public NewEnergyMinutesGenerator(ILLMProvider? llmProvider = null)
+    public NewEnergyMinutesGenerator(ILLMProvider? llmProvider = null, LlmOptions? options = null)
     {
         _llmProvider = llmProvider;
+        _options = options ?? new LlmOptions();
     }
 
     public async Task<MinutesDocument> GenerateAsync(
@@ -18,10 +21,11 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
         CancellationToken cancellationToken = default)
     {
         var transcriptText = BuildTranscriptText(transcript);
+        var template = ResolveTemplate(_options.MinutesTemplate);
 
         if (_llmProvider is not null && transcript.Segments.Count > 0)
         {
-            var prompt = BuildPrompt(session, transcriptText);
+            var prompt = BuildPrompt(session, transcriptText, template, _options.CustomPrompt);
             var markdown = await _llmProvider.CompleteAsync(
                 [new ChatMessage("system", "你是新能源工程项目会议纪要助手，输出严谨、结构化、可追责的中文会议纪要。"),
                  new ChatMessage("user", prompt)],
@@ -37,7 +41,7 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
         return new MinutesDocument
         {
             Title = $"{session.Title}会议纪要",
-            Markdown = BuildFallbackMinutes(session, transcriptText)
+            Markdown = BuildFallbackMinutes(session, transcriptText, template)
         };
     }
 
@@ -52,42 +56,67 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
         return builder.ToString();
     }
 
-    private static string BuildPrompt(MeetingSession session, string transcriptText) =>
+    private static string BuildPrompt(
+        MeetingSession session,
+        string transcriptText,
+        string template,
+        string? customPrompt) =>
         $$"""
-        请根据以下会议转写内容生成新能源工程会议纪要。
-
+        请根据以下会议转写内容生成会议纪要。
         会议标题：{{session.Title}}
         会议类型：{{session.MeetingType}}
         开始时间：{{session.StartedAt:yyyy-MM-dd HH:mm:ss}}
 
-        输出结构必须包含：
-        1. 会议基本信息
-        2. 一页摘要
-        3. 议题纪要
-        4. 决议清单
-        5. 待办清单
-        6. 技术问题清单
-        7. 风险与待确认项
-        8. 全量转写
-        9. 附件索引
+        请严格按以下 Markdown 模板生成，保留标题层级、表格结构，并将无法从转写中确认的信息标记为“待确认”。
+        {{ApplyTemplateVariables(session, template)}}
+
+        {{BuildCustomPromptBlock(customPrompt)}}
 
         转写内容：
         {{transcriptText}}
         """;
 
-    private static string BuildFallbackMinutes(MeetingSession session, string transcriptText) =>
-        $$"""
-        # {{session.Title}}会议纪要
+    private static string BuildFallbackMinutes(MeetingSession session, string transcriptText, string template) =>
+        ApplyTemplateVariables(session, template)
+            .Replace("{{Transcript}}", string.IsNullOrWhiteSpace(transcriptText) ? "暂无转写内容。" : transcriptText);
+
+    private static string ResolveTemplate(MinutesTemplateOptions? options)
+    {
+        if (!string.IsNullOrWhiteSpace(options?.Markdown))
+        {
+            return options.Markdown;
+        }
+
+        return (options?.Name ?? "").Equals("concise", StringComparison.OrdinalIgnoreCase)
+            ? ConciseTemplate
+            : NewEnergyProjectTemplate;
+    }
+
+    private static string ApplyTemplateVariables(MeetingSession session, string template) =>
+        template
+            .Replace("{{Title}}", session.Title)
+            .Replace("{{MeetingType}}", session.MeetingType)
+            .Replace("{{StartedAt}}", session.StartedAt.ToString("yyyy-MM-dd HH:mm:ss"))
+            .Replace("{{EndedAt}}", session.EndedAt?.ToString("yyyy-MM-dd HH:mm:ss") ?? "未结束");
+
+    private static string BuildCustomPromptBlock(string? customPrompt) =>
+        string.IsNullOrWhiteSpace(customPrompt)
+            ? ""
+            : $"自定义生成要求：{Environment.NewLine}{customPrompt.Trim()}";
+
+    private const string NewEnergyProjectTemplate =
+        """
+        # {{Title}}会议纪要
 
         ## 会议基本信息
 
-        - 会议类型：{{session.MeetingType}}
-        - 开始时间：{{session.StartedAt:yyyy-MM-dd HH:mm:ss}}
-        - 结束时间：{{session.EndedAt?.ToString("yyyy-MM-dd HH:mm:ss") ?? "未结束"}}
+        - 会议类型：{{MeetingType}}
+        - 开始时间：{{StartedAt}}
+        - 结束时间：{{EndedAt}}
 
         ## 一页摘要
 
-        待接入 ASR 和大模型后自动生成。
+        待生成。
 
         ## 议题纪要
 
@@ -117,12 +146,38 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
 
         ## 全量转写
 
-        {{(string.IsNullOrWhiteSpace(transcriptText) ? "暂无转写内容。" : transcriptText)}}
+        {{Transcript}}
 
         ## 附件索引
 
         - 录音文件：见会议目录 `audio/`
         - 元数据：`metadata.json`
         """;
-}
 
+    private const string ConciseTemplate =
+        """
+        # {{Title}}会议纪要
+
+        ## 会议基本信息
+
+        - 会议类型：{{MeetingType}}
+        - 开始时间：{{StartedAt}}
+        - 结束时间：{{EndedAt}}
+
+        ## 一页摘要
+
+        待生成。
+
+        ## 决议清单
+
+        - 待整理。
+
+        ## 待办清单
+
+        - 待整理。
+
+        ## 全量转写
+
+        {{Transcript}}
+        """;
+}

@@ -14,3 +14,6 @@ appsettings.Development.json
 .dotnet-cli/
 .nuget/
 dotnet-install.ps1
+.venv-asr/
+.pip-cache/
+tools/local-asr/_asr_smoke.wav

@@ -59,6 +59,16 @@ public static class ConfigurationDiagnostics
         builder.AppendLine($"Endpoint={FormatUriWithoutQuery(settings.Asr.Endpoint)}");
         builder.AppendLine($"Model={settings.Asr.Model}");
         builder.AppendLine($"ApiKey={FormatSecretState(settings.Asr.ApiKey)}");
+        builder.AppendLine($"SecretKey={FormatSecretState(settings.Asr.SecretKey)}");
+        builder.AppendLine($"ResourceId={FormatOptional(settings.Asr.ResourceId)}");
+        builder.AppendLine($"AppId={FormatOptional(settings.Asr.AppId)}");
+        builder.AppendLine($"Region={FormatOptional(settings.Asr.Region)}");
+        builder.AppendLine($"AudioFileUrlTemplate={FormatUriWithoutQuery(settings.Asr.AudioFileUrlTemplate)}");
+        builder.AppendLine($"QueryEndpoint={FormatUriWithoutQuery(settings.Asr.QueryEndpoint)}");
+        builder.AppendLine($"LocalCommand={FormatOptional(settings.Asr.LocalCommand)}");
+        builder.AppendLine($"LocalArguments={FormatOptional(settings.Asr.LocalArguments)}");
+        builder.AppendLine($"LocalWorkingDirectory={FormatOptional(settings.Asr.LocalWorkingDirectory)}");
+        builder.AppendLine($"LocalOutputFormat={FormatOptional(settings.Asr.LocalOutputFormat)}");
 
         builder.AppendLine();
         builder.AppendLine("[LLM]");
@@ -122,6 +132,43 @@ public static class ConfigurationDiagnostics
             return;
         }
 
+        if (settings.Asr.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(settings.Asr.LocalCommand))
+            {
+                diagnostics.Add(new(ConfigurationDiagnosticLevel.Error, "ASR", "本地命令 ASR 缺少 LocalCommand。"));
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.Asr.LocalArguments))
+            {
+                diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "ASR", "本地命令 ASR 可在 LocalArguments 中使用 {audioFile} 占位符。"));
+            }
+
+            return;
+        }
+
+        var preset = AsrProviderCatalog.Find(settings.Asr.Provider);
+        if (preset is not null && !preset.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase))
+        {
+        ValidateVendorAsrFields(settings.Asr, preset, diagnostics);
+        if (!preset.IsImplemented)
+        {
+            diagnostics.Add(new(ConfigurationDiagnosticLevel.Warning, "ASR", $"{preset.DisplayName} 已可保存配置，但当前版本尚未内置真实转写适配器：{preset.Notes}"));
+        }
+
+            if (string.IsNullOrWhiteSpace(settings.Asr.Endpoint))
+            {
+                diagnostics.Add(new(ConfigurationDiagnosticLevel.Error, "ASR", $"{preset.DisplayName} 缺少 Endpoint。"));
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.Asr.ApiKey))
+            {
+                diagnostics.Add(new(ConfigurationDiagnosticLevel.Error, "ASR", $"{preset.DisplayName} 缺少 ApiKey。"));
+            }
+
+            return;
+        }
+
         if (!settings.Asr.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase))
         {
             diagnostics.Add(new(ConfigurationDiagnosticLevel.Warning, "ASR", $"不支持的 ASR Provider：{settings.Asr.Provider}。"));
@@ -138,6 +185,60 @@ public static class ConfigurationDiagnostics
             diagnostics.Add(new(ConfigurationDiagnosticLevel.Error, "ASR", "OpenAI-compatible ASR 缺少 ApiKey。"));
         }
     }
+
+    private static void ValidateVendorAsrFields(
+        AsrOptions options,
+        AsrProviderPreset preset,
+        List<ConfigurationDiagnostic> diagnostics)
+    {
+        if (RequiresSecretKey(preset.Provider) && string.IsNullOrWhiteSpace(options.SecretKey))
+        {
+            diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "ASR", $"{preset.DisplayName} 通常还需要 SecretKey/APISecret。"));
+        }
+
+        if (RequiresAppId(preset.Provider) && string.IsNullOrWhiteSpace(options.AppId))
+        {
+            diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "ASR", $"{preset.DisplayName} 通常还需要 AppId。"));
+        }
+
+        if (preset.Provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(options.ResourceId))
+        {
+            diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "ASR", "火山录音文件识别需要 ResourceId；模型 2.0 通常填写 volc.seedasr.auc，模型 1.0 通常填写 volc.bigasr.auc。"));
+        }
+
+        if (RequiresRegion(preset.Provider) && string.IsNullOrWhiteSpace(options.Region))
+        {
+            diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "ASR", $"{preset.DisplayName} 通常还需要 Region。"));
+        }
+
+        if (RequiresAudioUrl(preset.Provider) && string.IsNullOrWhiteSpace(options.AudioFileUrlTemplate))
+        {
+            diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "ASR", $"{preset.DisplayName} 的录音文件识别通常需要公网可访问的音频 URL，可填写 AudioFileUrlTemplate。"));
+        }
+    }
+
+    private static bool RequiresSecretKey(string provider) =>
+        provider.Equals("tencent-cloud-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("iflytek-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("aws-transcribe", StringComparison.OrdinalIgnoreCase);
+
+    private static bool RequiresAppId(string provider) =>
+        provider.Equals("iflytek-asr", StringComparison.OrdinalIgnoreCase);
+
+    private static bool RequiresRegion(string provider) =>
+        provider.Equals("tencent-cloud-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("azure-speech", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("aws-transcribe", StringComparison.OrdinalIgnoreCase);
+
+    private static bool RequiresAudioUrl(string provider) =>
+        provider.Equals("aliyun-nls", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("tencent-cloud-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("assemblyai", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("aws-transcribe", StringComparison.OrdinalIgnoreCase);
 
     private static void ValidateLlm(AppSettings settings, List<ConfigurationDiagnostic> diagnostics)
     {

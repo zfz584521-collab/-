@@ -41,6 +41,16 @@ public sealed class AsrOptions
     public string Model { get; set; } = "sensevoice-small";
     public string? Endpoint { get; set; }
     public string? ApiKey { get; set; }
+    public string? SecretKey { get; set; }
+    public string? ResourceId { get; set; }
+    public string? AppId { get; set; }
+    public string? Region { get; set; }
+    public string? AudioFileUrlTemplate { get; set; }
+    public string? QueryEndpoint { get; set; }
+    public string? LocalCommand { get; set; }
+    public string? LocalArguments { get; set; }
+    public string? LocalWorkingDirectory { get; set; }
+    public string? LocalOutputFormat { get; set; }
 }
 
 public sealed class LlmOptions
@@ -51,6 +61,14 @@ public sealed class LlmOptions
     public string? ApiKey { get; set; }
     public double Temperature { get; set; } = 0.2;
     public int TimeoutSeconds { get; set; } = 120;
+    public MinutesTemplateOptions MinutesTemplate { get; set; } = new();
+    public string? CustomPrompt { get; set; }
+}
+
+public sealed class MinutesTemplateOptions
+{
+    public string Name { get; set; } = "new-energy-project";
+    public string? Markdown { get; set; }
 }
 
 public sealed class DeliveryOptions

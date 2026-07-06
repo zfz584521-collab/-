@@ -158,9 +158,9 @@ public partial class MainWindow : Window
         OpenConfigFile();
     }
 
-    private void ServiceConfigButton_Click(object sender, RoutedEventArgs e)
+    private async void ServiceConfigButton_Click(object sender, RoutedEventArgs e)
     {
-        OpenServiceConfigWindow();
+        await OpenServiceConfigWindowAsync();
     }
 
     private void CopyDiagnosticsButton_Click(object sender, RoutedEventArgs e)
@@ -694,6 +694,27 @@ public partial class MainWindow : Window
             return new OpenAiCompatibleAsrProvider(_httpClient, _settings.Asr);
         }
 
+        if (_settings.Asr.Provider.Equals("aliyun-nls", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AliyunDashScopeAsrProvider(_httpClient, _settings.Asr);
+        }
+
+        if (_settings.Asr.Provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase))
+        {
+            return new VolcengineAsrProvider(_httpClient, _settings.Asr);
+        }
+
+        if (_settings.Asr.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
+        {
+            return new LocalCommandAsrProvider(_settings.Asr);
+        }
+
+        var preset = AsrProviderCatalog.Find(_settings.Asr.Provider);
+        if (preset is { IsImplemented: false })
+        {
+            AppendLog($"ASR Provider {preset.DisplayName} 已配置，但当前版本尚未内置真实转写适配器，暂使用占位 ASR。");
+        }
+
         return new PlaceholderAsrProvider();
     }
 
@@ -702,11 +723,11 @@ public partial class MainWindow : Window
         if (_settings.Llm.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(_settings.Llm.ApiKey))
         {
-            return new NewEnergyMinutesGenerator(new OpenAiCompatibleLlmProvider(_httpClient, _settings.Llm));
+            return new NewEnergyMinutesGenerator(new OpenAiCompatibleLlmProvider(_httpClient, _settings.Llm), _settings.Llm);
         }
 
         AppendLog("LLM 未配置真实 ApiKey，使用本地模板生成纪要。");
-        return new NewEnergyMinutesGenerator();
+        return new NewEnergyMinutesGenerator(options: _settings.Llm);
     }
 
     private async Task<MinutesDocument> GenerateMinutesAsync(MeetingSession session, Transcript transcript)
@@ -718,7 +739,7 @@ public partial class MainWindow : Window
         catch (Exception ex) when (!string.IsNullOrWhiteSpace(_settings.Llm.ApiKey))
         {
             AppendLog($"LLM 生成失败，已回退本地模板：{ex.Message}");
-            return await new NewEnergyMinutesGenerator().GenerateAsync(session, transcript);
+            return await new NewEnergyMinutesGenerator(options: _settings.Llm).GenerateAsync(session, transcript);
         }
     }
 
@@ -840,6 +861,16 @@ public partial class MainWindow : Window
                     AppendLog("ASR 测试：配置已具备真实转写条件；为避免误上传会议音频，请通过一次短录音验证。");
                 }
             }
+            else if (_settings.Asr.Provider.Equals("aliyun-nls", StringComparison.OrdinalIgnoreCase) ||
+                     _settings.Asr.Provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase) ||
+                     _settings.Asr.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
+            {
+                AppendLog("ASR 测试：当前 Provider 已内置真实转写适配器，请用“测试ASR音频”选择短音频验证。");
+            }
+            else if (AsrProviderCatalog.Find(_settings.Asr.Provider) is { IsImplemented: false } preset)
+            {
+                AppendLog($"ASR 测试：{preset.DisplayName} 已可保存配置，但当前版本尚未内置真实转写适配器。{preset.Notes}");
+            }
             else
             {
                 AppendLog("ASR 测试：当前使用占位实现，不会请求真实转写服务。");
@@ -946,13 +977,28 @@ public partial class MainWindow : Window
 
     private async Task TestAsrAudioAsync()
     {
-        if (!_settings.Asr.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase))
+        if (!_settings.Asr.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase) &&
+            !_settings.Asr.Provider.Equals("aliyun-nls", StringComparison.OrdinalIgnoreCase) &&
+            !_settings.Asr.Provider.Equals("volcengine-asr", StringComparison.OrdinalIgnoreCase) &&
+            !_settings.Asr.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
         {
-            AppendLog("ASR 音频测试：当前使用占位实现，请先将 Asr.Provider 配置为 openai-compatible。");
+            var preset = AsrProviderCatalog.Find(_settings.Asr.Provider);
+            AppendLog(preset is { IsImplemented: false }
+                ? $"ASR 音频测试：{preset.DisplayName} 当前尚未内置真实转写适配器，暂不能直接上传测试音频。{preset.Notes}"
+                : "ASR 音频测试：当前使用占位实现，请先将 Asr.Provider 配置为 openai-compatible。");
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(_settings.Asr.Endpoint) || string.IsNullOrWhiteSpace(_settings.Asr.ApiKey))
+        if (_settings.Asr.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(_settings.Asr.LocalCommand))
+            {
+                AppendLog("ASR 音频测试：LocalCommand 为空，暂不发起本地转写。");
+                LogConfigurationDiagnostics(area: "ASR", minimumLevel: ConfigurationDiagnosticLevel.Info);
+                return;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(_settings.Asr.Endpoint) || string.IsNullOrWhiteSpace(_settings.Asr.ApiKey))
         {
             AppendLog("ASR 音频测试：Endpoint 或 ApiKey 为空，暂不发起请求。");
             LogConfigurationDiagnostics(area: "ASR", minimumLevel: ConfigurationDiagnosticLevel.Info);
@@ -976,8 +1022,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"ASR 音频测试：开始上传 {Path.GetFileName(dialog.FileName)}。");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-            var transcript = await new OpenAiCompatibleAsrProvider(_httpClient, _settings.Asr)
-                .TranscribeAsync([dialog.FileName], timeout.Token);
+            var transcript = await CreateAsrProvider().TranscribeAsync([dialog.FileName], timeout.Token);
             var preview = CompactLogText(
                 string.Join(" ", transcript.Segments.Select(item => item.Text)),
                 200);
@@ -1018,7 +1063,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OpenServiceConfigWindow()
+    private async Task OpenServiceConfigWindowAsync()
     {
         try
         {
@@ -1036,6 +1081,19 @@ public partial class MainWindow : Window
             SaveSettings(_settingsPath, _settings);
             AppendLog("服务配置已保存。后续“测试模型”“测试ASR音频”和发送纪要将使用新配置。");
             LogConfigurationDiagnostics();
+
+            switch (window.RequestedAction)
+            {
+                case ServiceConfigRequestedAction.SaveAndTestModel:
+                    await TestModelConnectionAsync();
+                    break;
+                case ServiceConfigRequestedAction.SaveAndTestAsr:
+                    await TestAsrAudioAsync();
+                    break;
+                case ServiceConfigRequestedAction.SaveAndTestDelivery:
+                    await TestDeliveryTargetsAsync();
+                    break;
+            }
         }
         catch (Exception ex)
         {
