@@ -135,6 +135,12 @@ public partial class MainWindow : Window
 
     private async void SendButton_Click(object sender, RoutedEventArgs e)
     {
+        if ((_completedSession is null || _completedMinutes is null) &&
+            RecentSessionsComboBox.SelectedItem is MeetingSessionSummary { HasMinutes: true })
+        {
+            LoadSelectedRecentSession();
+        }
+
         await SendMinutesAsync(requireConfirmation: true);
     }
 
@@ -495,6 +501,7 @@ public partial class MainWindow : Window
         OpenRecentFolderButton.IsEnabled = summary is not null;
         LoadRecentButton.IsEnabled = summary is { HasMinutes: true };
         RetryFailedDeliveryButton.IsEnabled = summary is { HasMinutes: true, DeliveryStatus: MeetingDeliveryStatus.Failed };
+        SendButton.IsEnabled = CanSendMinutes(summary);
         RecentPreviewText.Text = summary is null
             ? "纪要预览：-"
             : BuildRecentPreview(summary);
@@ -1222,6 +1229,12 @@ public partial class MainWindow : Window
 
     private bool HasEnabledDeliveryTargets() =>
         _settings.Delivery.Targets.Any(item => item.Enabled && !string.IsNullOrWhiteSpace(item.WebhookUrl));
+
+    private bool CanSendMinutes(MeetingSessionSummary? selectedSummary) =>
+        _currentSession is null &&
+        !_isRecordingOperationInProgress &&
+        HasEnabledDeliveryTargets() &&
+        (_completedMinutes is not null || selectedSummary is { HasMinutes: true });
 
     private void LogConfigurationDiagnostics(
         string? area = null,
