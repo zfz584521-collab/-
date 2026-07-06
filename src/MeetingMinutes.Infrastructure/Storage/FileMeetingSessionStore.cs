@@ -52,6 +52,10 @@ public sealed class FileMeetingSessionStore : IMeetingSessionStore
     {
         var path = Path.Combine(session.DirectoryPath, "minutes.md");
         File.WriteAllText(path, minutes.Markdown);
+        WordMinutesDocumentWriter.Write(
+            Path.Combine(session.DirectoryPath, "minutes.docx"),
+            session,
+            minutes);
         return path;
     }
 

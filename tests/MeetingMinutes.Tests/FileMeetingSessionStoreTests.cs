@@ -1,5 +1,6 @@
 using MeetingMinutes.Core.Meetings;
 using MeetingMinutes.Infrastructure.Storage;
+using System.IO.Compression;
 using Xunit;
 
 namespace MeetingMinutes.Tests;
@@ -49,6 +50,51 @@ public sealed class FileMeetingSessionStoreTests
             Assert.Equal(session.Id, loadedSession!.Id);
             Assert.NotNull(loadedMinutes);
             Assert.Contains("图纸会审", loadedMinutes!.Markdown);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveMinutes_WritesMarkdownAndWordDocument()
+    {
+        var root = CreateTempDirectory();
+        var store = new FileMeetingSessionStore(root);
+
+        try
+        {
+            var session = store.CreateSession("正式评审会", DateTimeOffset.Parse("2026-07-02T11:00:00+08:00"));
+            var markdownPath = store.SaveMinutes(
+                session,
+                new MinutesDocument
+                {
+                    Title = "正式评审会会议纪要",
+                    Markdown = """
+                    # 正式评审会会议纪要
+
+                    ## 决议清单
+
+                    | 序号 | 决议事项 | 责任人 |
+                    | --- | --- | --- |
+                    | 1 | 完成并网方案复核 | 张三 |
+                    """
+                });
+            var wordPath = Path.Combine(session.DirectoryPath, "minutes.docx");
+
+            Assert.True(File.Exists(markdownPath));
+            Assert.True(File.Exists(wordPath));
+
+            using var archive = ZipFile.OpenRead(wordPath);
+            Assert.NotNull(archive.GetEntry("word/document.xml"));
+            using var documentStream = archive.GetEntry("word/document.xml")!.Open();
+            using var reader = new StreamReader(documentStream);
+            var documentXml = reader.ReadToEnd();
+
+            Assert.Contains("正式评审会会议纪要", documentXml);
+            Assert.Contains("完成并网方案复核", documentXml);
+            Assert.Contains("会议基本信息", documentXml);
         }
         finally
         {
