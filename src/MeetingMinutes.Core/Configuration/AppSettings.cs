@@ -84,5 +84,6 @@ public sealed class DeliveryTargetOptions
     public string Type { get; set; } = "dingtalk";
     public string WebhookUrl { get; set; } = "";
     public string? Secret { get; set; }
+    public string? Keyword { get; set; }
     public bool Enabled { get; set; } = false;
 }

@@ -179,6 +179,7 @@ public partial class ServiceConfigWindow
             .Where(item =>
                 !string.IsNullOrWhiteSpace(item.Name) ||
                 !string.IsNullOrWhiteSpace(item.WebhookUrl) ||
+                !string.IsNullOrWhiteSpace(item.Keyword) ||
                 item.Enabled)
             .Select(item => new DeliveryTargetOptions
             {
@@ -186,6 +187,7 @@ public partial class ServiceConfigWindow
                 Type = NormalizeOptionalText(item.Type) ?? "dingtalk",
                 WebhookUrl = NormalizeOptionalText(item.WebhookUrl) ?? "",
                 Secret = NormalizeOptionalText(item.Secret),
+                Keyword = NormalizeOptionalText(item.Keyword),
                 Enabled = item.Enabled
             })
             .ToList();

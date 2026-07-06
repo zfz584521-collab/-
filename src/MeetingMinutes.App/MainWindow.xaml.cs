@@ -815,7 +815,7 @@ public partial class MainWindow : Window
                 var title = segments.Count == 1
                     ? _completedMinutes.Title
                     : $"{_completedMinutes.Title}（{index + 1}/{segments.Count}）";
-                var message = new DeliveryMessage(title, segments[index]);
+                var message = BuildTargetDeliveryMessage(title, segments[index], target);
 
                 try
                 {
@@ -946,9 +946,6 @@ public partial class MainWindow : Window
         TestDeliveryButton.IsEnabled = false;
         try
         {
-            var message = new DeliveryMessage(
-                "会议纪要连接测试",
-                $"这是一条会议纪要工具连接测试消息。\n\n时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}");
             foreach (var target in targets)
             {
                 var sender = CreateWebhookSender(target.Type);
@@ -960,6 +957,10 @@ public partial class MainWindow : Window
 
                 try
                 {
+                    var message = BuildTargetDeliveryMessage(
+                        "会议纪要连接测试",
+                        $"这是一条会议纪要工具连接测试消息。\n\n时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}",
+                        target);
                     await sender.SendAsync(target.WebhookUrl, message, target.Secret);
                     AppendLog($"测试发送成功：{target.Name}");
                 }
@@ -1167,6 +1168,24 @@ public partial class MainWindow : Window
 
         会议目录：`{session.DirectoryPath}`
         """;
+
+    private static DeliveryMessage BuildTargetDeliveryMessage(
+        string title,
+        string markdown,
+        DeliveryTargetOptions target)
+    {
+        var keyword = target.Keyword?.Trim();
+        if (string.IsNullOrWhiteSpace(keyword) ||
+            title.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+            markdown.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+        {
+            return new DeliveryMessage(title, markdown);
+        }
+
+        return new DeliveryMessage(
+            $"{keyword} - {title}",
+            $"**{keyword}**\n\n{markdown}");
+    }
 
     private static void SaveDeliveryReport(MeetingSession session, IReadOnlyList<DeliveryRecord> records)
     {
