@@ -8,12 +8,17 @@ TestResults/
 *.log
 *.tmp
 recordings/
+artifacts/
 local.settings.json
 appsettings.Development.json
+.claude/
 .dotnet/
 .dotnet-cli/
 .nuget/
 dotnet-install.ps1
 .venv-asr/
 .pip-cache/
+__pycache__/
+*.pyc
 tools/local-asr/_asr_smoke.wav
+src/MeetingMinutes.App/Assets/app-icon-preview.png

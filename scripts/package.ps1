@@ -66,6 +66,13 @@ try {
 - SelfContained: $SelfContained
 "@ | Set-Content -Encoding UTF8 $ReadmePath
 
+    $LauncherScriptDirectory = Join-Path $PackageRoot "scripts"
+    New-Item -ItemType Directory -Force -Path $LauncherScriptDirectory | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Root "scripts\install-launchers.ps1") -Destination $LauncherScriptDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $Root "install-startup.cmd") -Destination $PackageRoot -Force
+    Copy-Item -LiteralPath (Join-Path $Root "uninstall-startup.cmd") -Destination $PackageRoot -Force
+    Copy-Item -LiteralPath (Join-Path $Root "create-desktop-shortcut.cmd") -Destination $PackageRoot -Force
+
     if (-not $NoZip) {
         if (Test-Path $ZipPath) {
             Remove-Item -LiteralPath $ZipPath -Force

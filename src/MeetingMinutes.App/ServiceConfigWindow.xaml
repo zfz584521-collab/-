@@ -4,6 +4,7 @@
         xmlns:local="clr-namespace:MeetingMinutes.App"
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="服务配置" Height="760" Width="800"
+        Icon="Assets/app.ico"
         MinHeight="640" MinWidth="740"
         WindowStartupLocation="CenterOwner">
     <Window.Resources>
