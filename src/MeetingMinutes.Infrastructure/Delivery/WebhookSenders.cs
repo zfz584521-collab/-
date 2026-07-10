@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Net.Http.Headers;
 using MeetingMinutes.Core.Delivery;
 
 namespace MeetingMinutes.Infrastructure.Delivery;
@@ -21,6 +22,7 @@ public abstract class JsonWebhookSender : IWebhookSender
     }
 
     public abstract string Type { get; }
+    public virtual bool SupportsFileAttachments => false;
     public string BuildPayload(DeliveryMessage message) => BuildPayload(message, secret: null);
     public string BuildPayload(DeliveryMessage message, string? secret) => BuildPayloadCore(message, secret);
 
@@ -36,6 +38,13 @@ public abstract class JsonWebhookSender : IWebhookSender
         response.EnsureSuccessStatusCode();
         ValidateResponse(responseText);
     }
+
+    public virtual Task SendFileAsync(
+        string webhookUrl,
+        DeliveryAttachment attachment,
+        string? secret = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{Type} webhook does not support direct file attachments.");
 
     protected abstract string BuildPayloadCore(DeliveryMessage message, string? secret);
 
@@ -178,11 +187,15 @@ public sealed class FeishuWebhookSender : JsonWebhookSender
 
 public sealed class WeComWebhookSender : JsonWebhookSender
 {
+    private readonly HttpClient _httpClient;
+
     public WeComWebhookSender(HttpClient httpClient) : base(httpClient)
     {
+        _httpClient = httpClient;
     }
 
     public override string Type => "wecom";
+    public override bool SupportsFileAttachments => true;
 
     protected override string BuildPayloadCore(DeliveryMessage message, string? secret) =>
         JsonSerializer.Serialize(new
@@ -196,4 +209,84 @@ public sealed class WeComWebhookSender : JsonWebhookSender
 
     protected override void ValidateResponse(string responseText) =>
         EnsureJsonCodeSuccess(responseText, "errcode", "errmsg");
+
+    public override async Task SendFileAsync(
+        string webhookUrl,
+        DeliveryAttachment attachment,
+        string? secret = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(attachment.FilePath))
+        {
+            throw new FileNotFoundException("Word attachment does not exist.", attachment.FilePath);
+        }
+
+        var mediaId = await UploadFileAsync(webhookUrl, attachment, cancellationToken);
+        using var content = new StringContent(JsonSerializer.Serialize(new
+        {
+            msgtype = "file",
+            file = new
+            {
+                media_id = mediaId
+            }
+        }, JsonOptions), Encoding.UTF8, "application/json");
+        using var response = await _httpClient.PostAsync(webhookUrl, content, cancellationToken);
+        var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
+        response.EnsureSuccessStatusCode();
+        ValidateResponse(responseText);
+    }
+
+    private async Task<string> UploadFileAsync(
+        string webhookUrl,
+        DeliveryAttachment attachment,
+        CancellationToken cancellationToken)
+    {
+        var key = ExtractQueryValue(webhookUrl, "key");
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            throw new InvalidOperationException("企业微信机器人 webhook 缺少 key，无法上传 Word 文件。");
+        }
+
+        await using var stream = File.OpenRead(attachment.FilePath);
+        using var form = new MultipartFormDataContent();
+        using var fileContent = new StreamContent(stream);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue(attachment.ContentType);
+        form.Add(fileContent, "media", attachment.FileName);
+
+        var uploadUrl = $"https://qyapi.weixin.qq.com/cgi-bin/webhook/upload_media?key={Uri.EscapeDataString(key)}&type=file";
+        using var response = await _httpClient.PostAsync(uploadUrl, form, cancellationToken);
+        var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
+        response.EnsureSuccessStatusCode();
+        ValidateResponse(responseText);
+
+        using var document = JsonDocument.Parse(responseText);
+        if (document.RootElement.TryGetProperty("media_id", out var mediaId) &&
+            mediaId.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(mediaId.GetString()))
+        {
+            return mediaId.GetString()!;
+        }
+
+        throw new InvalidOperationException("企业微信文件上传成功响应中缺少 media_id。");
+    }
+
+    private static string? ExtractQueryValue(string url, string name)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var query = uri.Query.TrimStart('?');
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length == 2 && pair[0].Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return Uri.UnescapeDataString(pair[1]);
+            }
+        }
+
+        return null;
+    }
 }

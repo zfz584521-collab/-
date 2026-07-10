@@ -78,6 +78,10 @@ public static class ConfigurationDiagnostics
         builder.AppendLine($"ApiKey={FormatSecretState(settings.Llm.ApiKey)}");
         builder.AppendLine($"Temperature={settings.Llm.Temperature}");
         builder.AppendLine($"TimeoutSeconds={settings.Llm.TimeoutSeconds}");
+        builder.AppendLine($"LocalCommand={FormatOptional(settings.Llm.LocalCommand)}");
+        builder.AppendLine($"LocalArguments={FormatOptional(settings.Llm.LocalArguments)}");
+        builder.AppendLine($"LocalWorkingDirectory={FormatOptional(settings.Llm.LocalWorkingDirectory)}");
+        builder.AppendLine($"LocalOutputFormat={FormatOptional(settings.Llm.LocalOutputFormat)}");
 
         builder.AppendLine();
         builder.AppendLine("[Delivery]");
@@ -242,6 +246,21 @@ public static class ConfigurationDiagnostics
 
     private static void ValidateLlm(AppSettings settings, List<ConfigurationDiagnostic> diagnostics)
     {
+        if (settings.Llm.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(settings.Llm.LocalCommand))
+            {
+                diagnostics.Add(new(ConfigurationDiagnosticLevel.Error, "LLM", "本地命令 LLM 缺少 LocalCommand。"));
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.Llm.LocalArguments))
+            {
+                diagnostics.Add(new(ConfigurationDiagnosticLevel.Info, "LLM", "本地命令 LLM 可在 LocalArguments 中使用 {promptFile} 占位符。"));
+            }
+
+            return;
+        }
+
         if (!settings.Llm.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase))
         {
             diagnostics.Add(new(ConfigurationDiagnosticLevel.Warning, "LLM", $"不支持的 LLM Provider：{settings.Llm.Provider}，将使用本地模板。"));

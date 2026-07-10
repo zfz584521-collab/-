@@ -61,6 +61,10 @@ public sealed class LlmOptions
     public string? ApiKey { get; set; }
     public double Temperature { get; set; } = 0.2;
     public int TimeoutSeconds { get; set; } = 120;
+    public string? LocalCommand { get; set; }
+    public string? LocalArguments { get; set; }
+    public string? LocalWorkingDirectory { get; set; }
+    public string? LocalOutputFormat { get; set; }
     public MinutesTemplateOptions MinutesTemplate { get; set; } = new();
     public string? CustomPrompt { get; set; }
 }

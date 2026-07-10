@@ -75,6 +75,110 @@ public sealed class MinutesGeneratorTests
         Assert.Contains("本周完成设计评审", userPrompt);
     }
 
+    [Fact]
+    public async Task GenerateAsync_Replaces_Transcript_Placeholder_Returned_By_Llm()
+    {
+        var provider = new CapturingLlmProvider
+        {
+            Response = """
+            # {{Title}}
+
+            ## 全量转写
+
+            {{Transcript}}
+            """
+        };
+        var generator = new NewEnergyMinutesGenerator(provider);
+        var transcript = new Transcript
+        {
+            Segments =
+            [
+                new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromSeconds(4), "Speaker 1", "确认下周完成并网方案。")
+            ]
+        };
+
+        var minutes = await generator.GenerateAsync(CreateSession(), transcript);
+
+        Assert.DoesNotContain("{{Transcript}}", minutes.Markdown);
+        Assert.Contains("[00:00:00-00:00:04] Speaker 1: 确认下周完成并网方案。", minutes.Markdown);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_Appends_Full_Transcript_When_Llm_Omits_It()
+    {
+        var provider = new CapturingLlmProvider
+        {
+            Response = "# 会议纪要\n\n## 一页摘要\n\n已整理。"
+        };
+        var generator = new NewEnergyMinutesGenerator(provider);
+        var transcript = new Transcript
+        {
+            Segments =
+            [
+                new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromSeconds(4), "Speaker 1", "这里是完整转写内容。")
+            ]
+        };
+
+        var minutes = await generator.GenerateAsync(CreateSession(), transcript);
+
+        Assert.Contains("## 全量转写", minutes.Markdown);
+        Assert.Contains("[00:00:00-00:00:04] Speaker 1: 这里是完整转写内容。", minutes.Markdown);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_Removes_Llm_Preamble_And_Duplicate_Title()
+    {
+        var provider = new CapturingLlmProvider
+        {
+            Response = """
+            好的，这是根据您提供的会议转写内容生成的会议纪要。
+
+            # 光伏项目技术方案讨论会议纪要
+
+            ## 会议基本信息
+
+            - 会议类型：技术方案讨论会
+            """
+        };
+        var generator = new NewEnergyMinutesGenerator(provider);
+        var transcript = new Transcript
+        {
+            Segments =
+            [
+                new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromSeconds(4), "Speaker 1", "这里是完整转写内容。")
+            ]
+        };
+
+        var minutes = await generator.GenerateAsync(CreateSession(), transcript);
+
+        Assert.DoesNotContain("好的，这是根据您提供的会议转写内容生成的会议纪要", minutes.Markdown);
+        Assert.DoesNotContain("# 光伏项目技术方案讨论会议纪要", minutes.Markdown);
+        Assert.StartsWith("## 会议基本信息", minutes.Markdown);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_Splits_Long_Transcript_Segments_Into_Readable_SubSegments()
+    {
+        var generator = new NewEnergyMinutesGenerator();
+        var longText = string.Concat(Enumerable.Repeat(
+            "第一句内容用于模拟较长的两分钟转写。第二句继续说明会议讨论内容。第三句补充行动项和背景信息。",
+            8));
+        var transcript = new Transcript
+        {
+            Segments =
+            [
+                new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromMinutes(2), "system", longText)
+            ]
+        };
+
+        var minutes = await generator.GenerateAsync(CreateSession(), transcript);
+
+        Assert.Contains("[00:00:00-", minutes.Markdown);
+        Assert.Contains("[00:00:", minutes.Markdown);
+        Assert.Contains("-00:02:00] system:", minutes.Markdown);
+        Assert.True(minutes.Markdown.Split("] system:").Length > 3);
+    }
+
     private static MeetingSession CreateSession() =>
         new()
         {
@@ -87,10 +191,15 @@ public sealed class MinutesGeneratorTests
     private sealed class CapturingLlmProvider : ILLMProvider
     {
         public IReadOnlyList<ChatMessage> Messages { get; private set; } = [];
+        public string Response { get; init; } = "# 模型生成纪要";
 
         public Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default)
         {
             Messages = messages;
+            if (Response is not null)
+            {
+                return Task.FromResult(Response);
+            }
             return Task.FromResult("# 模型生成纪要");
         }
     }

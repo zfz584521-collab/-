@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using MeetingMinutes.Core.AI;
 using MeetingMinutes.Core.Configuration;
@@ -28,6 +29,7 @@ public partial class MainWindow : Window
     private readonly IMeetingSessionStore _sessionStore;
     private readonly IRecorderAdapter _recorder;
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _recordingClockTimer;
     private readonly HttpClient _httpClient = new();
     private readonly string _settingsPath;
     private MeetingSession? _currentSession;
@@ -38,6 +40,8 @@ public partial class MainWindow : Window
     private bool _isInitializingControls = true;
     private bool _isRecordingOperationInProgress;
     private int _loggedRecorderWarningCount;
+    private DateTimeOffset? _recordingStartedAt;
+    private DateTimeOffset? _recordingEndedAt;
 
     public MainWindow()
     {
@@ -54,6 +58,7 @@ public partial class MainWindow : Window
         _recorder.StatusChanged += Recorder_StatusChanged;
         AutoStartCheckBox.IsChecked = _settings.Recording.AutoStartOnMeetingDetected;
         AutoStopCheckBox.IsChecked = _settings.Recording.AutoStopOnMeetingEnded;
+        RequireReviewBeforeSendCheckBox.IsChecked = _settings.Delivery.RequireReviewBeforeSend;
         _isInitializingControls = false;
 
         _timer = new DispatcherTimer
@@ -63,9 +68,17 @@ public partial class MainWindow : Window
         _timer.Tick += Timer_Tick;
         _timer.Start();
 
+        _recordingClockTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _recordingClockTimer.Tick += (_, _) => UpdateRecordingTimeText();
+        _recordingClockTimer.Start();
+
         AppendLog("应用已启动。");
         AppendLog($"配置文件：{_settingsPath}");
         AppendLog($"自动录音配置：开始={FormatEnabled(_settings.Recording.AutoStartOnMeetingDetected)}，停止={FormatEnabled(_settings.Recording.AutoStopOnMeetingEnded)}。");
+        AppendLog($"纪要发送模式：{FormatSendMode(_settings.Delivery.RequireReviewBeforeSend)}。");
         LogConfigurationDiagnostics();
         LogFirstRunGuide();
         RefreshRecentSessions();
@@ -81,6 +94,7 @@ public partial class MainWindow : Window
             : $"状态：{FormatLifecycleState(transition.State)}";
         CandidateText.Text = BuildCandidateText(snapshot);
         LogCandidateChanges(snapshot);
+        ReconcileIdleRecordingState(snapshot);
 
         if (transition.Started)
         {
@@ -199,6 +213,11 @@ public partial class MainWindow : Window
         await RetrySelectedFailedDeliveryAsync();
     }
 
+    private async void ReprocessRecentButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ReprocessSelectedRecentSessionAsync();
+    }
+
     private void OnlyWithMinutesCheckBox_Changed(object sender, RoutedEventArgs e)
     {
         RefreshRecentSessions();
@@ -221,6 +240,18 @@ public partial class MainWindow : Window
         AppendLog($"自动录音开关已更新：开始={FormatEnabled(_settings.Recording.AutoStartOnMeetingDetected)}，停止={FormatEnabled(_settings.Recording.AutoStopOnMeetingEnded)}。");
     }
 
+    private void SendModeCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_settings is null || _isInitializingControls)
+        {
+            return;
+        }
+
+        _settings.Delivery.RequireReviewBeforeSend = RequireReviewBeforeSendCheckBox.IsChecked == true;
+        SaveSettings(_settingsPath, _settings);
+        AppendLog($"纪要发送模式已保存：{FormatSendMode(_settings.Delivery.RequireReviewBeforeSend)}。");
+    }
+
     private void Recorder_StatusChanged(object? sender, RecordingStatusChangedEventArgs e)
     {
         Dispatcher.BeginInvoke(() =>
@@ -230,15 +261,21 @@ public partial class MainWindow : Window
 
             if (_currentSession is not null && !_isRecordingOperationInProgress && !e.IsRecording)
             {
-                RecordingStatusText.Text = "录音：已中断";
-                StartButton.IsEnabled = false;
-                StopButton.IsEnabled = true;
-                AppendLog("录音设备已全部中断，可点击“停止录音”保存元数据并生成纪要。");
+                _currentSession.EndedAt = DateTimeOffset.Now;
+                _sessionStore.SaveMetadata(_currentSession);
+                _completedSession = _currentSession;
+                _currentSession = null;
+                _recordingEndedAt = DateTimeOffset.Now;
+                SetRecordingStatus("录音：已停止", "#586070");
+                SetRecordingButtons(isRecording: false);
+                UpdateRecordingTimeText();
+                AppendLog("录音设备已停止，界面已恢复为空闲状态。");
             }
             else if (_currentSession is not null && e.IsRecording)
             {
-                RecordingStatusText.Text = "录音：进行中";
+                SetRecordingStatus("录音：进行中", "#B42318");
                 SetRecordingButtons(isRecording: true);
+                UpdateRecordingTimeText();
             }
         });
     }
@@ -257,19 +294,26 @@ public partial class MainWindow : Window
             _completedSession = null;
             _completedMinutes = null;
             _currentSession = _sessionStore.CreateSession(meetingName, DateTimeOffset.Now);
+            _recordingStartedAt = _currentSession.StartedAt;
+            _recordingEndedAt = null;
             await _recorder.StartAsync(_currentSession);
             LogRecorderWarnings();
             _sessionStore.SaveMetadata(_currentSession);
 
-            RecordingStatusText.Text = "录音：进行中";
+            SetRecordingStatus("录音：进行中", "#B42318");
             SessionPathText.Text = $"会议目录：{_currentSession.DirectoryPath}";
             SetRecordingButtons(isRecording: true);
+            UpdateRecordingTimeText();
             SendButton.IsEnabled = false;
             AppendLog($"已开始录音：{_currentSession.Id}");
         }
         catch (Exception ex)
         {
             _currentSession = null;
+            _recordingStartedAt = null;
+            _recordingEndedAt = null;
+            SetRecordingStatus("录音：未开始", "#586070");
+            UpdateRecordingTimeText();
             SetRecordingButtons(isRecording: false);
             AppendLog($"开始录音失败：{ex.Message}");
             System.Windows.MessageBox.Show(ex.Message, "开始录音失败", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -293,16 +337,26 @@ public partial class MainWindow : Window
             await _recorder.StopAsync();
             LogRecorderWarnings();
             _currentSession.EndedAt = DateTimeOffset.Now;
+            _recordingEndedAt = _currentSession.EndedAt;
+            SetRecordingStatus("转写：进行中", "#B45309");
+            UpdateRecordingTimeText();
             _sessionStore.SaveMetadata(_currentSession);
             LogAudioFileHealth(_currentSession);
 
             var asr = CreateAsrProvider();
             var transcript = await asr.TranscribeAsync(_currentSession.AudioFiles);
+            if (transcript.Segments.Count == 0)
+            {
+                SetRecordingStatus("转写：无有效内容", "#B42318");
+                AppendLog("转写未得到有效内容：已跳过空音轨或无效音频，请检查麦克风/系统声音是否实际录入。");
+            }
+
+            SetRecordingStatus("纪要：生成中", "#B45309");
             var minutes = await GenerateMinutesAsync(_currentSession, transcript);
             var minutesPath = _sessionStore.SaveMinutes(_currentSession, minutes);
 
-            RecordingStatusText.Text = "录音：已停止";
             SetRecordingButtons(isRecording: false);
+            UpdateRecordingTimeText();
             AppendLog($"已停止录音，纪要已生成：{minutesPath}");
             _completedSession = _currentSession;
             _completedMinutes = minutes;
@@ -312,6 +366,7 @@ public partial class MainWindow : Window
             if (_settings.Delivery.RequireReviewBeforeSend)
             {
                 SendButton.IsEnabled = HasEnabledDeliveryTargets();
+                SetRecordingStatus(SendButton.IsEnabled ? "发送：待人工确认" : "发送：无可用目标", SendButton.IsEnabled ? "#B45309" : "#B42318");
                 AppendLog(SendButton.IsEnabled
                     ? "纪要待人工确认发送，可点击“发送纪要”。"
                     : "纪要已生成，但没有启用且配置 webhook 的发送目标。");
@@ -342,6 +397,64 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetRecordingStatus(string text, string color)
+    {
+        RecordingStatusText.Text = text;
+        RecordingStatusText.Foreground = (System.Windows.Media.Brush)new BrushConverter().ConvertFromString(color)!;
+    }
+
+    private void UpdateRecordingTimeText()
+    {
+        if (_currentSession is not null)
+        {
+            _recordingStartedAt ??= _currentSession.StartedAt;
+        }
+
+        if (_recordingStartedAt is null)
+        {
+            RecordingTimeText.Text = "录音时间：-";
+            return;
+        }
+
+        var startedAt = _recordingStartedAt.Value;
+        var endedAt = _recordingEndedAt;
+        var runningUntil = endedAt ?? DateTimeOffset.Now;
+        var elapsed = runningUntil - startedAt;
+        if (elapsed < TimeSpan.Zero)
+        {
+            elapsed = TimeSpan.Zero;
+        }
+
+        var endText = endedAt is null ? "-" : endedAt.Value.ToString("HH:mm:ss");
+        RecordingTimeText.Text =
+            $"录音时间：开始 {startedAt:HH:mm:ss}　进行 {FormatDuration(elapsed)}　结束 {endText}";
+    }
+
+    private void ReconcileIdleRecordingState(MeetingDetectionSnapshot snapshot)
+    {
+        if (snapshot.IsMeetingActive || _currentSession is not null || _isRecordingOperationInProgress || _recorder.IsRecording)
+        {
+            return;
+        }
+
+        if (!StartButton.IsEnabled || RecordingStatusText.Text.Contains("进行中", StringComparison.OrdinalIgnoreCase))
+        {
+            SetRecordingStatus("录音：未开始", "#586070");
+            SetRecordingButtons(isRecording: false);
+            _recordingStartedAt = null;
+            _recordingEndedAt = null;
+            UpdateRecordingTimeText();
+        }
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        var totalHours = (int)duration.TotalHours;
+        return totalHours > 0
+            ? $"{totalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}"
+            : $"{duration.Minutes:00}:{duration.Seconds:00}";
+    }
+
     private void LogAudioFileHealth(MeetingSession session)
     {
         foreach (var audioFile in session.AudioFiles)
@@ -354,10 +467,82 @@ public partial class MainWindow : Window
             }
 
             var fileInfo = new FileInfo(fullPath);
-            if (fileInfo.Length <= 1024)
+            if (fileInfo.Length < 4096)
             {
-                AppendLog($"录音轨道可能无有效音频：{audioFile}（{fileInfo.Length} 字节）");
+                AppendLog($"录音轨道为空或太短，转写时将跳过：{audioFile}（{fileInfo.Length} 字节）");
+                continue;
             }
+
+            var wavInfo = TryReadWavInfo(fullPath);
+            if (wavInfo is not null)
+            {
+                AppendLog(
+                    $"录音文件：{Path.GetFileName(fullPath)}，时长 {FormatDuration(wavInfo.Duration)}，" +
+                    $"{wavInfo.SampleRate}Hz，{wavInfo.Channels}声道，{wavInfo.BitsPerSample}bit，{fileInfo.Length / 1024 / 1024.0:F1}MB");
+            }
+        }
+    }
+
+    private static WavInfo? TryReadWavInfo(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: false);
+            if (stream.Length < 44 ||
+                Encoding.ASCII.GetString(reader.ReadBytes(4)) != "RIFF")
+            {
+                return null;
+            }
+
+            stream.Position = 8;
+            if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "WAVE")
+            {
+                return null;
+            }
+
+            ushort channels = 0;
+            uint sampleRate = 0;
+            uint byteRate = 0;
+            ushort bitsPerSample = 0;
+            uint dataBytes = 0;
+
+            while (stream.Position + 8 <= stream.Length)
+            {
+                var chunkId = Encoding.ASCII.GetString(reader.ReadBytes(4));
+                var chunkSize = reader.ReadUInt32();
+                var nextChunk = stream.Position + chunkSize + (chunkSize % 2);
+                if (chunkId == "fmt " && chunkSize >= 16)
+                {
+                    _ = reader.ReadUInt16();
+                    channels = reader.ReadUInt16();
+                    sampleRate = reader.ReadUInt32();
+                    byteRate = reader.ReadUInt32();
+                    _ = reader.ReadUInt16();
+                    bitsPerSample = reader.ReadUInt16();
+                }
+                else if (chunkId == "data")
+                {
+                    dataBytes = chunkSize;
+                }
+
+                stream.Position = Math.Min(stream.Length, nextChunk);
+            }
+
+            if (channels == 0 || sampleRate == 0 || byteRate == 0 || dataBytes == 0)
+            {
+                return null;
+            }
+
+            return new WavInfo(
+                TimeSpan.FromSeconds((double)dataBytes / byteRate),
+                sampleRate,
+                channels,
+                bitsPerSample);
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -417,7 +602,10 @@ public partial class MainWindow : Window
         _completedSession = session;
         _completedMinutes = minutes;
         SessionPathText.Text = $"会议目录：{session.DirectoryPath}";
-        RecordingStatusText.Text = "录音：已载入历史纪要";
+        _recordingStartedAt = session.StartedAt;
+        _recordingEndedAt = session.EndedAt;
+        SetRecordingStatus("录音：已载入历史纪要", "#586070");
+        UpdateRecordingTimeText();
         SendButton.IsEnabled = HasEnabledDeliveryTargets();
         AppendLog(SendButton.IsEnabled
             ? $"已载入历史纪要：{session.Title}，可点击“发送纪要”重新发送。"
@@ -495,11 +683,80 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task ReprocessSelectedRecentSessionAsync()
+    {
+        if (RecentSessionsComboBox.SelectedItem is not MeetingSessionSummary summary)
+        {
+            AppendLog("请先选择一个历史会议。");
+            return;
+        }
+
+        var session = _sessionStore.LoadSession(summary.Id);
+        if (session is null)
+        {
+            AppendLog($"重转纪要失败：未找到 metadata.json（{summary.Id}）。");
+            RefreshRecentSessions();
+            return;
+        }
+
+        if (session.AudioFiles.Count == 0)
+        {
+            AppendLog($"重转纪要失败：{session.Title} 没有可转写的音频文件。");
+            return;
+        }
+
+        var result = System.Windows.MessageBox.Show(
+            $"确认使用现有音频重新转写并覆盖 {session.Title} 的 minutes.md / minutes.docx？",
+            "重转纪要",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (result != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        ReprocessRecentButton.IsEnabled = false;
+        LoadRecentButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        SetRecordingStatus("录音：历史会议重转中", "#B45309");
+        try
+        {
+            SessionPathText.Text = $"会议目录：{session.DirectoryPath}";
+            _recordingStartedAt = session.StartedAt;
+            _recordingEndedAt = session.EndedAt;
+            UpdateRecordingTimeText();
+            LogAudioFileHealth(session);
+
+            AppendLog($"重转纪要：开始 ASR 转写 {session.Title}。");
+            var transcript = await CreateAsrProvider().TranscribeAsync(session.AudioFiles);
+            AppendLog($"重转纪要：ASR 返回 {transcript.Segments.Count} 段文本，开始生成纪要。");
+            var minutes = await GenerateMinutesAsync(session, transcript);
+            var minutesPath = _sessionStore.SaveMinutes(session, minutes);
+
+            _completedSession = session;
+            _completedMinutes = minutes;
+            SetRecordingStatus("录音：历史会议重转完成", "#0F7A2A");
+            AppendLog($"重转纪要完成：{minutesPath}");
+            RefreshRecentSessions();
+        }
+        catch (Exception ex)
+        {
+            SetRecordingStatus("录音：历史会议重转失败", "#B42318");
+            AppendLog($"重转纪要失败：{ex.Message}");
+            System.Windows.MessageBox.Show(ex.Message, "重转纪要失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            UpdateRecentSelectionState();
+        }
+    }
+
     private void UpdateRecentSelectionState()
     {
         var summary = RecentSessionsComboBox.SelectedItem as MeetingSessionSummary;
         OpenRecentFolderButton.IsEnabled = summary is not null;
         LoadRecentButton.IsEnabled = summary is { HasMinutes: true };
+        ReprocessRecentButton.IsEnabled = summary is not null;
         RetryFailedDeliveryButton.IsEnabled = summary is { HasMinutes: true, DeliveryStatus: MeetingDeliveryStatus.Failed };
         SendButton.IsEnabled = CanSendMinutes(summary);
         RecentPreviewText.Text = summary is null
@@ -625,6 +882,7 @@ public partial class MainWindow : Window
     protected override async void OnClosed(EventArgs e)
     {
         _timer.Stop();
+        _recordingClockTimer.Stop();
         _recorder.StatusChanged -= Recorder_StatusChanged;
         await _recorder.DisposeAsync();
         _httpClient.Dispose();
@@ -694,6 +952,9 @@ public partial class MainWindow : Window
 
     private static string FormatEnabled(bool enabled) => enabled ? "开启" : "关闭";
 
+    private static string FormatSendMode(bool requireReviewBeforeSend) =>
+        requireReviewBeforeSend ? "人工确认后发送" : "自动发送";
+
     private IASRProvider CreateAsrProvider()
     {
         if (_settings.Asr.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase))
@@ -727,6 +988,12 @@ public partial class MainWindow : Window
 
     private IMinutesGenerator CreateMinutesGenerator()
     {
+        if (_settings.Llm.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(_settings.Llm.LocalCommand))
+        {
+            return new NewEnergyMinutesGenerator(new LocalCommandLlmProvider(_settings.Llm), _settings.Llm);
+        }
+
         if (_settings.Llm.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(_settings.Llm.ApiKey))
         {
@@ -743,18 +1010,25 @@ public partial class MainWindow : Window
         {
             return await CreateMinutesGenerator().GenerateAsync(session, transcript);
         }
-        catch (Exception ex) when (!string.IsNullOrWhiteSpace(_settings.Llm.ApiKey))
+        catch (Exception ex) when (HasExternalMinutesProviderConfigured())
         {
             AppendLog($"LLM 生成失败，已回退本地模板：{ex.Message}");
             return await new NewEnergyMinutesGenerator(options: _settings.Llm).GenerateAsync(session, transcript);
         }
     }
 
+    private bool HasExternalMinutesProviderConfigured() =>
+        (_settings.Llm.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(_settings.Llm.ApiKey)) ||
+        (_settings.Llm.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(_settings.Llm.LocalCommand));
+
     private async Task SendMinutesAsync(bool requireConfirmation, IReadOnlySet<string>? targetNames = null)
     {
         if (_completedSession is null || _completedMinutes is null)
         {
             AppendLog("没有可发送的纪要。");
+            SetRecordingStatus("发送：无可发送纪要", "#B42318");
             return;
         }
 
@@ -769,6 +1043,7 @@ public partial class MainWindow : Window
                 : "没有匹配到启用且配置 webhook 的失败发送目标。");
             LogConfigurationDiagnostics(area: "Delivery", minimumLevel: ConfigurationDiagnosticLevel.Info);
             SendButton.IsEnabled = false;
+            SetRecordingStatus("发送：无可用目标", "#B42318");
             return;
         }
 
@@ -783,6 +1058,7 @@ public partial class MainWindow : Window
             }
 
             SendButton.IsEnabled = true;
+            SetRecordingStatus("发送：配置错误", "#B42318");
             return;
         }
 
@@ -797,13 +1073,15 @@ public partial class MainWindow : Window
                 MessageBoxImage.Question);
             if (result != MessageBoxResult.Yes)
             {
+                SetRecordingStatus("发送：已取消", "#586070");
                 return;
             }
         }
 
         SendButton.IsEnabled = false;
-        var markdown = BuildDeliveryMarkdown(_completedSession, _completedMinutes);
-        var segments = DeliveryMessageFormatter.SplitMarkdown(markdown, _settings.Delivery.MaxMarkdownCharacters);
+        SetRecordingStatus("发送：发送中", "#B45309");
+        var markdown = BuildDeliveryBriefMarkdown(_completedSession, _completedMinutes, _settings.Delivery.MaxMarkdownCharacters);
+        var attachment = BuildWordAttachment(_completedSession, _completedMinutes);
         var records = new List<DeliveryRecord>();
         var attemptId = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss");
 
@@ -817,34 +1095,60 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            for (var index = 0; index < segments.Count; index++)
+            var message = BuildTargetDeliveryMessage(_completedMinutes.Title, markdown, target);
+            var partCount = sender.SupportsFileAttachments ? 2 : 1;
+            try
             {
-                var title = segments.Count == 1
-                    ? _completedMinutes.Title
-                    : $"{_completedMinutes.Title}（{index + 1}/{segments.Count}）";
-                var message = BuildTargetDeliveryMessage(title, segments[index], target);
+                await sender.SendAsync(target.WebhookUrl, message, target.Secret);
+                records.Add(DeliveryRecord.Succeeded(attemptId, target.Name, target.Type, partIndex: 1, partCount: partCount));
+                AppendLog($"简介发送成功：{target.Name}");
+            }
+            catch (Exception ex)
+            {
+                records.Add(DeliveryRecord.Failed(attemptId, target.Name, target.Type, partIndex: 1, partCount: partCount, ex.Message));
+                AppendLog($"简介发送失败：{target.Name} - {ex.Message}");
+                continue;
+            }
 
-                try
-                {
-                    await sender.SendAsync(target.WebhookUrl, message, target.Secret);
-                    records.Add(DeliveryRecord.Succeeded(attemptId, target.Name, target.Type, index + 1, segments.Count));
-                    AppendLog(segments.Count == 1
-                        ? $"发送成功：{target.Name}"
-                        : $"发送成功：{target.Name}（{index + 1}/{segments.Count}）");
-                }
-                catch (Exception ex)
-                {
-                    records.Add(DeliveryRecord.Failed(attemptId, target.Name, target.Type, index + 1, segments.Count, ex.Message));
-                    AppendLog(segments.Count == 1
-                        ? $"发送失败：{target.Name} - {ex.Message}"
-                        : $"发送失败：{target.Name}（{index + 1}/{segments.Count}）- {ex.Message}");
-                    break;
-                }
+            if (!sender.SupportsFileAttachments)
+            {
+                AppendLog($"Word attachment skipped: {target.Name} - {target.Type} webhook does not support direct Word upload.");
+                continue;
+            }
+
+            if (attachment is null)
+            {
+                const string error = "Word 文件不存在，无法发送附件。";
+                records.Add(DeliveryRecord.Failed(attemptId, target.Name, target.Type, partIndex: 2, partCount: 2, error));
+                AppendLog($"Word 附件发送失败：{target.Name} - {error}");
+                continue;
+            }
+
+            if (!sender.SupportsFileAttachments)
+            {
+                var error = $"{target.Type} 当前配置为自定义 webhook，不支持直接上传 Word 文件；请改用支持文件上传的机器人或补充应用凭证。";
+                records.Add(DeliveryRecord.Failed(attemptId, target.Name, target.Type, partIndex: 2, partCount: 2, error));
+                AppendLog($"Word 附件发送失败：{target.Name} - {error}");
+                continue;
+            }
+
+            try
+            {
+                await sender.SendFileAsync(target.WebhookUrl, attachment, target.Secret);
+                records.Add(DeliveryRecord.Succeeded(attemptId, target.Name, target.Type, partIndex: 2, partCount: 2));
+                AppendLog($"Word 附件发送成功：{target.Name}");
+            }
+            catch (Exception ex)
+            {
+                records.Add(DeliveryRecord.Failed(attemptId, target.Name, target.Type, partIndex: 2, partCount: 2, ex.Message));
+                AppendLog($"Word 附件发送失败：{target.Name} - {ex.Message}");
             }
         }
 
         SaveDeliveryReport(_completedSession, records);
-        SendButton.IsEnabled = records.Any(item => !item.Success);
+        var hasFailures = records.Any(item => !item.Success);
+        SendButton.IsEnabled = hasFailures;
+        SetRecordingStatus(hasFailures ? "发送：发送失败" : "发送：发送成功", hasFailures ? "#B42318" : "#0F7A2A");
         RefreshRecentSessions();
     }
 
@@ -881,6 +1185,26 @@ public partial class MainWindow : Window
             else
             {
                 AppendLog("ASR 测试：当前使用占位实现，不会请求真实转写服务。");
+            }
+
+            if (_settings.Llm.Provider.Equals("local-command", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(_settings.Llm.LocalCommand))
+                {
+                    AppendLog("LLM 测试：local-command 缺少 LocalCommand，暂不发起请求。");
+                    return;
+                }
+
+                using var localTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(_settings.Llm.TimeoutSeconds, 5, 30)));
+                var localProvider = new LocalCommandLlmProvider(_settings.Llm);
+                var localResponse = await localProvider.CompleteAsync(
+                    [
+                        new ChatMessage("system", "你是连接测试探针。"),
+                        new ChatMessage("user", "请只回复 OK。")
+                    ],
+                    localTimeout.Token);
+                AppendLog($"LLM 测试成功：{CompactLogText(localResponse, 80)}");
+                return;
             }
 
             if (!_settings.Llm.Provider.Equals("openai-compatible", StringComparison.OrdinalIgnoreCase))
@@ -1028,8 +1352,8 @@ public partial class MainWindow : Window
         TestAsrAudioButton.IsEnabled = false;
         try
         {
-            AppendLog($"ASR 音频测试：开始上传 {Path.GetFileName(dialog.FileName)}。");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            AppendLog($"ASR 音频测试：开始上传 {Path.GetFileName(dialog.FileName)}，较长音频可能需要几分钟处理...");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
             var transcript = await CreateAsrProvider().TranscribeAsync([dialog.FileName], timeout.Token);
             var preview = CompactLogText(
                 string.Join(" ", transcript.Segments.Select(item => item.Text)),
@@ -1115,6 +1439,9 @@ public partial class MainWindow : Window
         _settings.Asr = updatedSettings.Asr;
         _settings.Llm = updatedSettings.Llm;
         _settings.Delivery = updatedSettings.Delivery;
+        _isInitializingControls = true;
+        RequireReviewBeforeSendCheckBox.IsChecked = _settings.Delivery.RequireReviewBeforeSend;
+        _isInitializingControls = false;
     }
 
     private void CopyRedactedDiagnostics()
@@ -1167,14 +1494,108 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private static string BuildDeliveryMarkdown(MeetingSession session, MinutesDocument minutes) =>
-        $"""
-        {minutes.Markdown}
+    private static string BuildDeliveryBriefMarkdown(MeetingSession session, MinutesDocument minutes, int maxCharacters)
+    {
+        var sections = new[]
+        {
+            ExtractMarkdownSection(minutes.Markdown, "一页摘要"),
+            ExtractMarkdownSection(minutes.Markdown, "决议清单"),
+            ExtractMarkdownSection(minutes.Markdown, "待办清单")
+        };
+        var body = string.Join(
+            "\n\n",
+            sections.Where(item => !string.IsNullOrWhiteSpace(item)));
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            body = DeliveryMessageFormatter.TruncateMarkdown(RemoveLeadingMarkdownTitle(minutes.Markdown), 1200);
+        }
 
-        ---
+        var markdown = $"""
+        ## 会议纪要简介
 
-        会议目录：`{session.DirectoryPath}`
+        - 会议名称：{session.Title}
+        - 会议类型：{session.MeetingType}
+        - 开始时间：{session.StartedAt:yyyy-MM-dd HH:mm:ss}
+        - 结束时间：{session.EndedAt?.ToString("yyyy-MM-dd HH:mm:ss") ?? "未记录"}
+
+        {body}
+
+        完整会议纪要请查看随消息发送的 Word 文件。
         """;
+
+        return DeliveryMessageFormatter.TruncateMarkdown(markdown, maxCharacters);
+    }
+
+    private static DeliveryAttachment? BuildWordAttachment(MeetingSession session, MinutesDocument minutes)
+    {
+        var path = Path.Combine(session.DirectoryPath, "minutes.docx");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        return new DeliveryAttachment(
+            path,
+            $"{SanitizeFileName(minutes.Title)}.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    }
+
+    private static string ExtractMarkdownSection(string markdown, string heading)
+    {
+        var normalized = markdown.Replace("\r\n", "\n");
+        var lines = normalized.Split('\n');
+        var start = -1;
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var trimmed = lines[index].Trim();
+            if (trimmed.StartsWith("## ", StringComparison.Ordinal) &&
+                trimmed[3..].Trim().Equals(heading, StringComparison.OrdinalIgnoreCase))
+            {
+                start = index;
+                break;
+            }
+        }
+
+        if (start < 0)
+        {
+            return "";
+        }
+
+        var end = lines.Length;
+        for (var index = start + 1; index < lines.Length; index++)
+        {
+            if (lines[index].TrimStart().StartsWith("## ", StringComparison.Ordinal))
+            {
+                end = index;
+                break;
+            }
+        }
+
+        return string.Join('\n', lines[start..end]).Trim();
+    }
+
+    private static string RemoveLeadingMarkdownTitle(string markdown)
+    {
+        var lines = markdown.Replace("\r\n", "\n").Split('\n').ToList();
+        while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0]))
+        {
+            lines.RemoveAt(0);
+        }
+
+        if (lines.Count > 0 && lines[0].TrimStart().StartsWith("# ", StringComparison.Ordinal))
+        {
+            lines.RemoveAt(0);
+        }
+
+        return string.Join('\n', lines).Trim();
+    }
+
+    private static string SanitizeFileName(string fileName)
+    {
+        var invalidChars = Path.GetInvalidFileNameChars();
+        var sanitized = new string(fileName.Select(ch => invalidChars.Contains(ch) ? '_' : ch).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(sanitized) ? "会议纪要" : sanitized;
+    }
 
     private static DeliveryMessage BuildTargetDeliveryMessage(
         string title,
@@ -1303,6 +1724,12 @@ public partial class MainWindow : Window
         public static DeliveryRecord Failed(string attemptId, string targetName, string type, int partIndex, int partCount, string error) =>
             new(attemptId, targetName, type, false, partIndex, partCount, error, DateTimeOffset.Now);
     }
+
+    private sealed record WavInfo(
+        TimeSpan Duration,
+        uint SampleRate,
+        ushort Channels,
+        ushort BitsPerSample);
 
     private static AppSettings LoadSettings(out string settingsPath)
     {

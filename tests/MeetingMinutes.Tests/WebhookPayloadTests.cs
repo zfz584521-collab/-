@@ -114,6 +114,35 @@ public sealed class WebhookPayloadTests
     }
 
     [Fact]
+    public async Task WeComSendFileAsync_UploadsFile_AndSendsMediaId()
+    {
+        var handler = new CaptureHandler("""{"errcode":0,"errmsg":"ok","media_id":"media-123"}""");
+        var sender = new WeComWebhookSender(new HttpClient(handler));
+        var filePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.docx");
+        await File.WriteAllBytesAsync(filePath, [1, 2, 3, 4]);
+
+        try
+        {
+            await sender.SendFileAsync(
+                "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-key",
+                new DeliveryAttachment(
+                    filePath,
+                    "minutes.docx",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+
+            Assert.Equal(2, handler.Requests.Count);
+            Assert.Contains("/webhook/upload_media", handler.Requests[0].Uri?.ToString());
+            Assert.Contains("type=file", handler.Requests[0].Uri?.Query);
+            Assert.Contains("/webhook/send", handler.Requests[1].Uri?.ToString());
+            Assert.Contains("media-123", handler.Requests[1].Body);
+        }
+        finally
+        {
+            File.Delete(filePath);
+        }
+    }
+
+    [Fact]
     public async Task FeishuSendAsync_WhenBusinessError_ThrowsMessage()
     {
         var handler = new CaptureHandler("""{"code":19021,"msg":"sign mismatch"}""");
@@ -135,14 +164,21 @@ public sealed class WebhookPayloadTests
         }
 
         public Uri? RequestUri { get; private set; }
+        public List<CapturedRequest> Requests { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             RequestUri = request.RequestUri;
-            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            var body = request.Content is null
+                ? ""
+                : await request.Content.ReadAsStringAsync(cancellationToken);
+            Requests.Add(new CapturedRequest(request.RequestUri, body));
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 Content = new StringContent(_responseBody)
-            });
+            };
         }
     }
+
+    private sealed record CapturedRequest(Uri? Uri, string Body);
 }

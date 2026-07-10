@@ -86,15 +86,104 @@ public sealed class FileMeetingSessionStoreTests
             Assert.True(File.Exists(markdownPath));
             Assert.True(File.Exists(wordPath));
 
-            using var archive = ZipFile.OpenRead(wordPath);
-            Assert.NotNull(archive.GetEntry("word/document.xml"));
-            using var documentStream = archive.GetEntry("word/document.xml")!.Open();
-            using var reader = new StreamReader(documentStream);
-            var documentXml = reader.ReadToEnd();
+            var documentXml = ReadWordDocumentXml(wordPath);
 
             Assert.Contains("正式评审会会议纪要", documentXml);
+            Assert.Contains("MeetingMinutes", documentXml);
+            Assert.Contains("2026-07-02", documentXml);
+            Assert.Contains("决议清单", documentXml);
             Assert.Contains("完成并网方案复核", documentXml);
-            Assert.Contains("会议基本信息", documentXml);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveMinutes_WordDocumentUsesDedaoLikeDetailFormatting()
+    {
+        var root = CreateTempDirectory();
+        var store = new FileMeetingSessionStore(root);
+
+        try
+        {
+            var session = store.CreateSession("图纸会审", DateTimeOffset.Parse("2026-07-02T11:00:00+08:00"));
+            store.SaveMinutes(
+                session,
+                new MinutesDocument
+                {
+                    Title = "图纸会审会议纪要",
+                    Markdown = """
+                    # 图纸会审会议纪要
+
+                    ## 📑 智能总结
+
+                    • 录音时间：2026-07-02 11:00:00 ~ 2026-07-02 12:00:00
+                    • 责任人：李工
+
+                    ## 📅 章节概要
+
+                    00:00:00 会议开场 本次会议介绍参会人员。
+
+                    ## 原文
+
+                    🟢 说话人1 [00:00:00] 请设计院先介绍图纸。
+                    """
+                });
+            var wordPath = Path.Combine(session.DirectoryPath, "minutes.docx");
+
+            var documentXml = ReadWordDocumentXml(wordPath);
+
+            Assert.Contains("📑 智能总结", documentXml);
+            Assert.Contains("""<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">录音时间</w:t></w:r>""", documentXml);
+            Assert.Contains("""<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">责任人</w:t></w:r>""", documentXml);
+            Assert.Contains("00:00:00", documentXml);
+            Assert.Contains("""<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">会议开场</w:t></w:r>""", documentXml);
+            Assert.Contains("说话人1", documentXml);
+            Assert.Contains("请设计院先介绍图纸", documentXml);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveMinutes_WordDocumentStripsMarkdownBoldAndIndentedListMarkers()
+    {
+        var root = CreateTempDirectory();
+        var store = new FileMeetingSessionStore(root);
+
+        try
+        {
+            var session = store.CreateSession("行业分享", DateTimeOffset.Parse("2026-07-02T11:00:00+08:00"));
+            store.SaveMinutes(
+                session,
+                new MinutesDocument
+                {
+                    Title = "行业分享会议纪要",
+                    Markdown = """
+                    # 行业分享会议纪要
+
+                    ## 重点内容
+
+                    • **受影响企业类型**:
+                       - 无技改资金的北部小厂。
+
+                    • **行业预测**: 新标准将淘汰至少 30% 的组件厂。
+                    """
+                });
+            var wordPath = Path.Combine(session.DirectoryPath, "minutes.docx");
+
+            var documentXml = ReadWordDocumentXml(wordPath);
+
+            Assert.DoesNotContain("**", documentXml);
+            Assert.DoesNotContain("> - 无技改资金", documentXml);
+            Assert.Contains("受影响企业类型", documentXml);
+            Assert.Contains("无技改资金的北部小厂", documentXml);
+            Assert.Contains("行业预测", documentXml);
+            Assert.Contains("""<w:r><w:t>• </w:t></w:r>""", documentXml);
         }
         finally
         {
@@ -300,5 +389,14 @@ public sealed class FileMeetingSessionStoreTests
         var path = Path.Combine(Path.GetTempPath(), $"meeting-minutes-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static string ReadWordDocumentXml(string wordPath)
+    {
+        using var archive = ZipFile.OpenRead(wordPath);
+        Assert.NotNull(archive.GetEntry("word/document.xml"));
+        using var documentStream = archive.GetEntry("word/document.xml")!.Open();
+        using var reader = new StreamReader(documentStream);
+        return reader.ReadToEnd();
     }
 }

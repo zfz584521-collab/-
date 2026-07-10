@@ -11,6 +11,11 @@ internal static partial class WordMinutesDocumentWriter
     private const string WordNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private const string RelationshipNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
+    // 页面内容区宽度 = A4 宽度 11906 - 左右页边距各 1440 = 9026 twips
+    private const int PageContentWidth = 9026;
+    private const int TableRowMinHeight = 400; // 最小行高约 20pt
+    private const string DocumentSourceName = "MeetingMinutes";
+
     public static void Write(string path, MeetingSession session, MinutesDocument minutes)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
@@ -32,8 +37,7 @@ internal static partial class WordMinutesDocumentWriter
     private static string BuildDocument(MeetingSession session, MinutesDocument minutes)
     {
         var body = new StringBuilder();
-        body.Append(BuildTitle(minutes.Title));
-        body.Append(BuildMetadataTable(session, minutes));
+        body.Append(BuildDocumentHeader(session, minutes));
         body.Append(BuildMarkdownBody(RemoveLeadingTitle(minutes.Markdown)));
         body.Append(BuildSectionProperties());
 
@@ -47,41 +51,26 @@ internal static partial class WordMinutesDocumentWriter
             """;
     }
 
-    private static string BuildTitle(string title) =>
+    private static string BuildDocumentHeader(MeetingSession session, MinutesDocument minutes)
+    {
+        var title = string.IsNullOrWhiteSpace(minutes.Title) ? "会议纪要" : minutes.Title.Trim();
+        return $$"""
+            <w:p>
+              <w:pPr><w:pStyle w:val="Title"/></w:pPr>
+              <w:r><w:t>{{Escape(title)}}</w:t></w:r>
+            </w:p>
+            {{BuildHeaderMetadataLine(DocumentSourceName)}}
+            {{BuildHeaderMetadataLine(session.StartedAt.ToString("yyyy-MM-dd"), afterSpacing: 300)}}
+            """;
+    }
+
+    private static string BuildHeaderMetadataLine(string text, int afterSpacing = 40) =>
         $$"""
             <w:p>
-              <w:pPr><w:pStyle w:val="Title"/><w:jc w:val="center"/></w:pPr>
-              <w:r><w:t>{{Escape(string.IsNullOrWhiteSpace(title) ? "会议纪要" : title)}}</w:t></w:r>
+              <w:pPr><w:pStyle w:val="HeaderMeta"/><w:spacing w:after="{{afterSpacing}}" w:line="276" w:lineRule="auto"/></w:pPr>
+              <w:r><w:t>{{Escape(text)}}</w:t></w:r>
             </w:p>
             """;
-
-    private static string BuildMetadataTable(MeetingSession session, MinutesDocument minutes)
-    {
-        var rows = new[]
-        {
-            ("会议名称", session.Title, "会议类型", session.MeetingType),
-            ("开始时间", session.StartedAt.ToString("yyyy-MM-dd HH:mm:ss"), "结束时间", session.EndedAt?.ToString("yyyy-MM-dd HH:mm:ss") ?? "未结束"),
-            ("会议目录", session.DirectoryPath, "生成时间", minutes.GeneratedAt.ToString("yyyy-MM-dd HH:mm:ss"))
-        };
-
-        var builder = new StringBuilder();
-        builder.AppendLine(BuildHeading("会议基本信息", 1));
-        builder.AppendLine("<w:tbl>");
-        builder.AppendLine(BuildTableProperties());
-        foreach (var (leftName, leftValue, rightName, rightValue) in rows)
-        {
-            builder.AppendLine("<w:tr>");
-            builder.AppendLine(BuildCell(leftName, shade: true, width: 1800));
-            builder.AppendLine(BuildCell(leftValue, width: 3200));
-            builder.AppendLine(BuildCell(rightName, shade: true, width: 1800));
-            builder.AppendLine(BuildCell(rightValue, width: 3200));
-            builder.AppendLine("</w:tr>");
-        }
-
-        builder.AppendLine("</w:tbl>");
-        builder.AppendLine(BuildParagraph(""));
-        return builder.ToString();
-    }
 
     private static string BuildMarkdownBody(string markdown)
     {
@@ -115,6 +104,16 @@ internal static partial class WordMinutesDocumentWriter
             if (bulletMatch.Success)
             {
                 builder.AppendLine(BuildBullet(bulletMatch.Groups[1].Value.Trim()));
+                continue;
+            }
+
+            var timelineMatch = TimelineSummaryRegex().Match(line);
+            if (timelineMatch.Success)
+            {
+                builder.AppendLine(BuildTimelineSummary(
+                    timelineMatch.Groups[1].Value,
+                    timelineMatch.Groups[2].Value.Trim(),
+                    timelineMatch.Groups[3].Value.Trim()));
                 continue;
             }
 
@@ -153,15 +152,19 @@ internal static partial class WordMinutesDocumentWriter
 
     private static string BuildTable(IReadOnlyList<string[]> rows)
     {
+        var columnCount = rows.Count > 0 ? rows[0].Length : 1;
+        var columnWidth = PageContentWidth / columnCount;
+
         var builder = new StringBuilder();
         builder.AppendLine("<w:tbl>");
         builder.AppendLine(BuildTableProperties());
         for (var rowIndex = 0; rowIndex < rows.Count; rowIndex++)
         {
             builder.AppendLine("<w:tr>");
+            builder.AppendLine(BuildTableRowProperties());
             foreach (var cell in rows[rowIndex])
             {
-                builder.AppendLine(BuildCell(cell, shade: rowIndex == 0));
+                builder.AppendLine(BuildCell(cell, shade: rowIndex == 0, width: columnWidth));
             }
 
             builder.AppendLine("</w:tr>");
@@ -172,9 +175,9 @@ internal static partial class WordMinutesDocumentWriter
     }
 
     private static string BuildTableProperties() =>
-        """
+        $"""
             <w:tblPr>
-              <w:tblW w:w="0" w:type="auto"/>
+              <w:tblW w:w="{PageContentWidth}" w:type="dxa"/>
               <w:tblBorders>
                 <w:top w:val="single" w:sz="6" w:space="0" w:color="666666"/>
                 <w:left w:val="single" w:sz="6" w:space="0" w:color="666666"/>
@@ -184,12 +187,17 @@ internal static partial class WordMinutesDocumentWriter
                 <w:insideV w:val="single" w:sz="4" w:space="0" w:color="999999"/>
               </w:tblBorders>
               <w:tblCellMar>
-                <w:top w:w="90" w:type="dxa"/>
-                <w:left w:w="90" w:type="dxa"/>
-                <w:bottom w:w="90" w:type="dxa"/>
-                <w:right w:w="90" w:type="dxa"/>
+                <w:top w:w="80" w:type="dxa"/>
+                <w:left w:w="100" w:type="dxa"/>
+                <w:bottom w:w="80" w:type="dxa"/>
+                <w:right w:w="100" w:type="dxa"/>
               </w:tblCellMar>
             </w:tblPr>
+        """;
+
+    private static string BuildTableRowProperties() =>
+        $"""
+              <w:trPr><w:trHeight w:val="{TableRowMinHeight}" w:hRule="atLeast"/></w:trPr>
         """;
 
     private static string BuildCell(string text, bool shade = false, int? width = null)
@@ -199,7 +207,7 @@ internal static partial class WordMinutesDocumentWriter
         return $$"""
             <w:tc>
               <w:tcPr>{{widthXml}}{{shadeXml}}<w:vAlign w:val="center"/></w:tcPr>
-              {{BuildParagraph(text, shade)}}
+              {{BuildParagraph(text, bold: shade, inTable: true)}}
             </w:tc>
             """;
     }
@@ -231,21 +239,86 @@ internal static partial class WordMinutesDocumentWriter
     private static string BuildBullet(string text) =>
         $$"""
             <w:p>
-              <w:pPr><w:ind w:left="420" w:hanging="220"/></w:pPr>
-              <w:r><w:t>• {{Escape(text)}}</w:t></w:r>
+              <w:pPr><w:spacing w:after="80" w:line="276" w:lineRule="auto"/><w:ind w:left="420" w:hanging="220"/></w:pPr>
+              <w:r><w:t>• </w:t></w:r>{{BuildLabelRuns(text)}}
             </w:p>
             """;
 
-    private static string BuildParagraph(string text, bool bold = false)
+    private static string BuildTimelineSummary(string timestamp, string title, string summary) =>
+        $$"""
+            <w:p>
+              <w:pPr><w:spacing w:after="80" w:line="276" w:lineRule="auto"/></w:pPr>
+              <w:r><w:t xml:space="preserve">{{Escape(timestamp)}} </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{{Escape(title)}}</w:t></w:r><w:r><w:t xml:space="preserve">{{Escape(string.IsNullOrWhiteSpace(summary) ? "" : " " + summary)}}</w:t></w:r>
+            </w:p>
+            """;
+
+    private static string BuildParagraph(string text, bool bold = false, bool inTable = false)
     {
-        var boldXml = bold ? "<w:b/>" : "";
+        var afterSpacing = inTable ? "40" : "80";
+        var fontSize = inTable ? """<w:sz w:val="20"/>""" : "";
+        var runs = bold
+            ? $"""<w:r><w:rPr><w:b/>{fontSize}</w:rPr><w:t xml:space="preserve">{Escape(text)}</w:t></w:r>"""
+            : BuildRuns(text, fontSize);
         return $$"""
             <w:p>
-              <w:pPr><w:spacing w:after="80" w:line="360" w:lineRule="auto"/></w:pPr>
-              <w:r><w:rPr>{{boldXml}}</w:rPr><w:t xml:space="preserve">{{Escape(text)}}</w:t></w:r>
+              <w:pPr><w:spacing w:after="{{afterSpacing}}" w:line="276" w:lineRule="auto"/></w:pPr>
+              {{runs}}
             </w:p>
             """;
     }
+
+    private static string BuildLabelRuns(string text)
+    {
+        var match = BulletLabelRegex().Match(text);
+        if (!match.Success)
+        {
+            return BuildRuns(text);
+        }
+
+        var label = StripInlineBoldMarkers(match.Groups[1].Value);
+        return
+            $"""<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{Escape(label)}</w:t></w:r>""" +
+            BuildRuns(match.Groups[2].Value + match.Groups[3].Value);
+    }
+
+    /// <summary>
+    /// 解析行内 markdown 加粗语法（**text**），生成对应的 OOXML runs。
+    /// </summary>
+    private static string BuildRuns(string text, string extraRunProperties = "")
+    {
+        var segments = SplitInlineBold(text);
+        if (segments.Count == 0)
+        {
+            return $"""<w:r><w:rPr>{extraRunProperties}</w:rPr><w:t xml:space="preserve">{Escape(text)}</w:t></w:r>""";
+        }
+
+        var builder = new StringBuilder();
+        foreach (var (content, isBold) in segments)
+        {
+            if (string.IsNullOrEmpty(content)) continue;
+            var boldXml = isBold ? "<w:b/>" : "";
+            builder.Append($"""<w:r><w:rPr>{boldXml}{extraRunProperties}</w:rPr><w:t xml:space="preserve">{Escape(content)}</w:t></w:r>""");
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 将文本按 **bold** 标记拆分为 (内容, 是否加粗) 的片段列表。
+    /// </summary>
+    private static List<(string Text, bool IsBold)> SplitInlineBold(string text)
+    {
+        var result = new List<(string Text, bool IsBold)>();
+        var parts = text.Split(["**"], StringSplitOptions.None);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (string.IsNullOrEmpty(parts[i])) continue;
+            result.Add((parts[i], i % 2 == 1));
+        }
+        return result;
+    }
+
+    private static string StripInlineBoldMarkers(string text) =>
+        text.Replace("**", "", StringComparison.Ordinal);
 
     private static string BuildSectionProperties() =>
         """
@@ -253,7 +326,7 @@ internal static partial class WordMinutesDocumentWriter
               <w:pgSz w:w="11906" w:h="16838"/>
               <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
               <w:cols w:space="425"/>
-              <w:docGrid w:type="lines" w:linePitch="312"/>
+              <w:docGrid w:type="lines" w:linePitch="276"/>
             </w:sectPr>
         """;
 
@@ -333,23 +406,28 @@ internal static partial class WordMinutesDocumentWriter
           </w:docDefaults>
           <w:style w:type="paragraph" w:styleId="Title">
             <w:name w:val="Title"/>
-            <w:pPr><w:spacing w:after="360"/></w:pPr>
-            <w:rPr><w:b/><w:sz w:val="32"/><w:rFonts w:eastAsia="SimHei"/></w:rPr>
+            <w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr>
+            <w:rPr><w:b/><w:sz w:val="56"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="SimHei" w:hAnsi="Times New Roman"/></w:rPr>
+          </w:style>
+          <w:style w:type="paragraph" w:styleId="HeaderMeta">
+            <w:name w:val="Header Meta"/>
+            <w:pPr><w:spacing w:after="40" w:line="276" w:lineRule="auto"/></w:pPr>
+            <w:rPr><w:sz w:val="24"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="SimSun" w:hAnsi="Times New Roman"/></w:rPr>
           </w:style>
           <w:style w:type="paragraph" w:styleId="Heading1">
             <w:name w:val="heading 1"/>
-            <w:pPr><w:spacing w:before="260" w:after="160"/></w:pPr>
-            <w:rPr><w:b/><w:sz w:val="28"/><w:rFonts w:eastAsia="SimHei"/></w:rPr>
+            <w:pPr><w:spacing w:before="260" w:after="120" w:line="276" w:lineRule="auto"/></w:pPr>
+            <w:rPr><w:b/><w:sz w:val="28"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="SimHei" w:hAnsi="Times New Roman"/></w:rPr>
           </w:style>
           <w:style w:type="paragraph" w:styleId="Heading2">
             <w:name w:val="heading 2"/>
-            <w:pPr><w:spacing w:before="220" w:after="120"/></w:pPr>
-            <w:rPr><w:b/><w:sz w:val="24"/><w:rFonts w:eastAsia="SimHei"/></w:rPr>
+            <w:pPr><w:spacing w:before="180" w:after="80" w:line="276" w:lineRule="auto"/></w:pPr>
+            <w:rPr><w:b/><w:sz w:val="24"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="SimHei" w:hAnsi="Times New Roman"/></w:rPr>
           </w:style>
           <w:style w:type="paragraph" w:styleId="Heading3">
             <w:name w:val="heading 3"/>
-            <w:pPr><w:spacing w:before="160" w:after="80"/></w:pPr>
-            <w:rPr><w:b/><w:sz w:val="22"/><w:rFonts w:eastAsia="SimHei"/></w:rPr>
+            <w:pPr><w:spacing w:before="140" w:after="60" w:line="276" w:lineRule="auto"/></w:pPr>
+            <w:rPr><w:b/><w:sz w:val="22"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="SimHei" w:hAnsi="Times New Roman"/></w:rPr>
           </w:style>
         </w:styles>
         """;
@@ -394,6 +472,12 @@ internal static partial class WordMinutesDocumentWriter
     [GeneratedRegex("^(#{1,6})\\s+(.+)$")]
     private static partial Regex HeadingRegex();
 
-    [GeneratedRegex("^[-*+]\\s+(.+)$")]
+    [GeneratedRegex("^\\s*[•\\-*+]\\s+(.+)$")]
     private static partial Regex BulletRegex();
+
+    [GeneratedRegex("^([^：:]{1,24})([：:])(.*)$")]
+    private static partial Regex BulletLabelRegex();
+
+    [GeneratedRegex("^(\\d{2}:\\d{2}:\\d{2})\\s+([^\\s].*?)(?:\\s+(.+))?$")]
+    private static partial Regex TimelineSummaryRegex();
 }

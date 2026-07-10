@@ -17,7 +17,7 @@ public sealed class FileMeetingSessionStore : IMeetingSessionStore
 
     public FileMeetingSessionStore(string outputRoot)
     {
-        _outputRoot = outputRoot;
+        _outputRoot = Path.GetFullPath(outputRoot);
     }
 
     public MeetingSession CreateSession(string meetingType, DateTimeOffset startedAt)
@@ -48,15 +48,27 @@ public sealed class FileMeetingSessionStore : IMeetingSessionStore
         File.WriteAllText(path, json);
     }
 
-    public string SaveMinutes(MeetingSession session, MinutesDocument minutes)
+    public string SaveMinutes(
+        MeetingSession session,
+        MinutesDocument minutes,
+        MinutesExportFormat exportFormat = MinutesExportFormat.Word)
     {
         var path = Path.Combine(session.DirectoryPath, "minutes.md");
         File.WriteAllText(path, minutes.Markdown);
+        var wordPath = Path.Combine(session.DirectoryPath, "minutes.docx");
         WordMinutesDocumentWriter.Write(
-            Path.Combine(session.DirectoryPath, "minutes.docx"),
+            wordPath,
             session,
             minutes);
-        return path;
+
+        if (exportFormat == MinutesExportFormat.Pdf)
+        {
+            var pdfPath = Path.Combine(session.DirectoryPath, "minutes.pdf");
+            PdfMinutesDocumentConverter.Convert(wordPath, pdfPath);
+            return pdfPath;
+        }
+
+        return wordPath;
     }
 
     public IReadOnlyList<MeetingSessionSummary> ListRecentSessions(int count)
@@ -144,10 +156,15 @@ public sealed class FileMeetingSessionStore : IMeetingSessionStore
 
     private static MeetingSession EnsureDirectoryPath(MeetingSession session, string directory)
     {
-        if (!string.IsNullOrWhiteSpace(session.DirectoryPath))
+        if (!string.IsNullOrWhiteSpace(session.DirectoryPath) &&
+            Path.IsPathRooted(session.DirectoryPath))
         {
             return session;
         }
+
+        var resolvedDirectory = string.IsNullOrWhiteSpace(session.DirectoryPath)
+            ? directory
+            : Path.GetFullPath(session.DirectoryPath);
 
         return new MeetingSession
         {
@@ -156,7 +173,7 @@ public sealed class FileMeetingSessionStore : IMeetingSessionStore
             MeetingType = session.MeetingType,
             StartedAt = session.StartedAt,
             EndedAt = session.EndedAt,
-            DirectoryPath = directory,
+            DirectoryPath = resolvedDirectory,
             AudioFiles = session.AudioFiles,
             Metadata = session.Metadata
         };

@@ -30,6 +30,7 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
                 [new ChatMessage("system", "你是新能源工程项目会议纪要助手，输出严谨、结构化、可追责的中文会议纪要。"),
                  new ChatMessage("user", prompt)],
                 cancellationToken);
+            markdown = FinalizeGeneratedMarkdown(session, markdown, transcriptText);
 
             return new MinutesDocument
             {
@@ -50,11 +51,129 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
         var builder = new StringBuilder();
         foreach (var item in transcript.Segments)
         {
-            builder.AppendLine($"[{item.Start:hh\\:mm\\:ss}-{item.End:hh\\:mm\\:ss}] {item.Speaker}: {item.Text}");
+            foreach (var part in SplitTranscriptSegment(item))
+            {
+                builder.AppendLine($"[{part.Start:hh\\:mm\\:ss}-{part.End:hh\\:mm\\:ss}] {item.Speaker}: {part.Text}");
+            }
         }
 
         return builder.ToString();
     }
+
+    private static IReadOnlyList<(TimeSpan Start, TimeSpan End, string Text)> SplitTranscriptSegment(TranscriptSegment segment)
+    {
+        var text = NormalizeTranscriptText(segment.Text);
+        if (text.Length <= 220)
+        {
+            return [(segment.Start, segment.End, text)];
+        }
+
+        var chunks = SplitTextBySentence(text, maxCharacters: 180);
+        if (chunks.Count <= 1)
+        {
+            return [(segment.Start, segment.End, text)];
+        }
+
+        var duration = segment.End - segment.Start;
+        if (duration <= TimeSpan.Zero)
+        {
+            return chunks.Select(item => (segment.Start, segment.End, item)).ToList();
+        }
+
+        var totalCharacters = Math.Max(1, chunks.Sum(item => item.Length));
+        var result = new List<(TimeSpan Start, TimeSpan End, string Text)>();
+        var consumedCharacters = 0;
+        for (var index = 0; index < chunks.Count; index++)
+        {
+            var start = segment.Start + TimeSpan.FromTicks(duration.Ticks * consumedCharacters / totalCharacters);
+            consumedCharacters += chunks[index].Length;
+            var end = index == chunks.Count - 1
+                ? segment.End
+                : segment.Start + TimeSpan.FromTicks(duration.Ticks * consumedCharacters / totalCharacters);
+            result.Add((start, end, chunks[index]));
+        }
+
+        return result;
+    }
+
+    private static List<string> SplitTextBySentence(string text, int maxCharacters)
+    {
+        var chunks = new List<string>();
+        var current = new StringBuilder();
+        foreach (var sentence in EnumerateSentences(text))
+        {
+            if (current.Length > 0 && current.Length + sentence.Length > maxCharacters)
+            {
+                chunks.Add(current.ToString().Trim());
+                current.Clear();
+            }
+
+            if (sentence.Length > maxCharacters)
+            {
+                if (current.Length > 0)
+                {
+                    chunks.Add(current.ToString().Trim());
+                    current.Clear();
+                }
+
+                chunks.AddRange(SplitLongText(sentence, maxCharacters));
+                continue;
+            }
+
+            current.Append(sentence);
+        }
+
+        if (current.Length > 0)
+        {
+            chunks.Add(current.ToString().Trim());
+        }
+
+        return chunks.Where(item => !string.IsNullOrWhiteSpace(item)).ToList();
+    }
+
+    private static IEnumerable<string> EnumerateSentences(string text)
+    {
+        var start = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (!IsSentenceBoundary(text[index]))
+            {
+                continue;
+            }
+
+            var length = index - start + 1;
+            var sentence = text.Substring(start, length).Trim();
+            if (!string.IsNullOrWhiteSpace(sentence))
+            {
+                yield return sentence;
+            }
+
+            start = index + 1;
+        }
+
+        if (start < text.Length)
+        {
+            var sentence = text[start..].Trim();
+            if (!string.IsNullOrWhiteSpace(sentence))
+            {
+                yield return sentence;
+            }
+        }
+    }
+
+    private static IEnumerable<string> SplitLongText(string text, int maxCharacters)
+    {
+        for (var start = 0; start < text.Length; start += maxCharacters)
+        {
+            yield return text.Substring(start, Math.Min(maxCharacters, text.Length - start)).Trim();
+        }
+    }
+
+    private static bool IsSentenceBoundary(char ch) =>
+        ch is '。' or '！' or '？' or '；' or ';' or '!' or '?' or '\n';
+
+    private static string NormalizeTranscriptText(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static string BuildPrompt(
         MeetingSession session,
@@ -79,6 +198,78 @@ public sealed class NewEnergyMinutesGenerator : IMinutesGenerator
     private static string BuildFallbackMinutes(MeetingSession session, string transcriptText, string template) =>
         ApplyTemplateVariables(session, template)
             .Replace("{{Transcript}}", string.IsNullOrWhiteSpace(transcriptText) ? "暂无转写内容。" : transcriptText);
+
+    private static string FinalizeGeneratedMarkdown(MeetingSession session, string markdown, string transcriptText)
+    {
+        var transcriptBlock = string.IsNullOrWhiteSpace(transcriptText)
+            ? "暂无转写内容。"
+            : transcriptText.TrimEnd();
+
+        var result = ApplyTemplateVariables(session, markdown)
+            .Replace("{{Transcript}}", transcriptBlock);
+        result = CleanGeneratedMarkdown(session, result);
+
+        if (result.Contains(transcriptBlock, StringComparison.Ordinal))
+        {
+            return result;
+        }
+
+        return $"{result.TrimEnd()}{Environment.NewLine}{Environment.NewLine}## 全量转写{Environment.NewLine}{Environment.NewLine}{transcriptBlock}{Environment.NewLine}";
+    }
+
+    private static string CleanGeneratedMarkdown(MeetingSession session, string markdown)
+    {
+        var lines = markdown.Replace("\r\n", "\n").Split('\n').ToList();
+        while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0]))
+        {
+            lines.RemoveAt(0);
+        }
+
+        while (lines.Count > 0 && IsLeadingAssistantIntro(lines[0]))
+        {
+            lines.RemoveAt(0);
+            while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0]))
+            {
+                lines.RemoveAt(0);
+            }
+        }
+
+        if (lines.Count > 0 && IsDuplicateTitleHeading(lines[0], session))
+        {
+            lines.RemoveAt(0);
+            while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0]))
+            {
+                lines.RemoveAt(0);
+            }
+        }
+
+        return string.Join('\n', lines).TrimEnd() + Environment.NewLine;
+    }
+
+    private static bool IsLeadingAssistantIntro(string line)
+    {
+        var trimmed = line.Trim();
+        return !trimmed.StartsWith('#') &&
+               trimmed.Length <= 120 &&
+               (trimmed.StartsWith("好的", StringComparison.Ordinal) ||
+                trimmed.StartsWith("以下是", StringComparison.Ordinal) ||
+                trimmed.StartsWith("这是", StringComparison.Ordinal)) &&
+               trimmed.Contains("会议纪要", StringComparison.Ordinal);
+    }
+
+    private static bool IsDuplicateTitleHeading(string line, MeetingSession session)
+    {
+        var trimmed = line.Trim();
+        if (!trimmed.StartsWith("# ", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var heading = trimmed[2..].Trim();
+        var expectedTitle = $"{session.Title}会议纪要";
+        return heading.Equals(expectedTitle, StringComparison.Ordinal) ||
+               heading.Equals(session.Title, StringComparison.Ordinal);
+    }
 
     private static string ResolveTemplate(MinutesTemplateOptions? options)
     {

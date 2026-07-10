@@ -1,6 +1,8 @@
 namespace MeetingMinutes.Core.Delivery;
 
-public sealed record DeliveryMessage(string Title, string Markdown);
+public sealed record DeliveryMessage(string Title, string Markdown, DeliveryAttachment? Attachment = null);
+
+public sealed record DeliveryAttachment(string FilePath, string FileName, string ContentType);
 
 public static class DeliveryMessageFormatter
 {
@@ -67,10 +69,16 @@ public static class DeliveryMessageFormatter
 public interface IWebhookSender
 {
     string Type { get; }
+    bool SupportsFileAttachments { get; }
     string BuildPayload(DeliveryMessage message);
     Task SendAsync(
         string webhookUrl,
         DeliveryMessage message,
+        string? secret = null,
+        CancellationToken cancellationToken = default);
+    Task SendFileAsync(
+        string webhookUrl,
+        DeliveryAttachment attachment,
         string? secret = null,
         CancellationToken cancellationToken = default);
 }

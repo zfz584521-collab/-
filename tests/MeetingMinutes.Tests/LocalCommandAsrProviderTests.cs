@@ -1,5 +1,6 @@
 using MeetingMinutes.Core.Configuration;
 using MeetingMinutes.Infrastructure.AI;
+using NAudio.Wave;
 using Xunit;
 
 namespace MeetingMinutes.Tests;
@@ -10,7 +11,7 @@ public sealed class LocalCommandAsrProviderTests
     public async Task TranscribeAsync_ReadsPlainTextOutput()
     {
         using var temp = new TempDirectory();
-        var audioFile = temp.CreateFile("sample.wav", "fake");
+        var audioFile = temp.CreateWav("sample.wav");
         var provider = new LocalCommandAsrProvider(new AsrOptions
         {
             Provider = "local-command",
@@ -29,7 +30,7 @@ public sealed class LocalCommandAsrProviderTests
     public async Task TranscribeAsync_ReadsJsonSegmentsOutput()
     {
         using var temp = new TempDirectory();
-        var audioFile = temp.CreateFile("sample.wav", "fake");
+        var audioFile = temp.CreateWav("sample.wav");
         var script = temp.CreateFile(
             "emit-json.cmd",
             """
@@ -54,6 +55,30 @@ public sealed class LocalCommandAsrProviderTests
         Assert.Equal(0.9, transcript.Segments[0].Confidence);
     }
 
+    [Fact]
+    public async Task TranscribeAsync_JsonEmptySegments_DoesNotTreatJsonAsTranscriptText()
+    {
+        using var temp = new TempDirectory();
+        var audioFile = temp.CreateWav("sample.wav");
+        var script = temp.CreateFile(
+            "emit-empty-json.cmd",
+            """
+            @echo off
+            echo {"segments":[]}
+            """);
+        var provider = new LocalCommandAsrProvider(new AsrOptions
+        {
+            Provider = "local-command",
+            LocalCommand = "cmd.exe",
+            LocalArguments = $"/c \"\"{script}\" \"{{audioFile}}\"\"",
+            LocalOutputFormat = "json"
+        });
+
+        var transcript = await provider.TranscribeAsync([audioFile]);
+
+        Assert.Empty(transcript.Segments);
+    }
+
     private sealed class TempDirectory : IDisposable
     {
         private readonly string _path = Path.Combine(Path.GetTempPath(), "meeting-minutes-tests", Guid.NewGuid().ToString("N"));
@@ -67,6 +92,16 @@ public sealed class LocalCommandAsrProviderTests
         {
             var path = Path.Combine(_path, fileName);
             File.WriteAllText(path, content);
+            return path;
+        }
+
+        public string CreateWav(string fileName)
+        {
+            var path = Path.Combine(_path, fileName);
+            var format = new WaveFormat(8000, 16, 1);
+            var buffer = new byte[format.AverageBytesPerSecond];
+            using var writer = new WaveFileWriter(path, format);
+            writer.Write(buffer, 0, buffer.Length);
             return path;
         }
 

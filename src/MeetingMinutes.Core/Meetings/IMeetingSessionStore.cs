@@ -4,11 +4,17 @@ public interface IMeetingSessionStore
 {
     MeetingSession CreateSession(string meetingType, DateTimeOffset startedAt);
     void SaveMetadata(MeetingSession session);
-    string SaveMinutes(MeetingSession session, MinutesDocument minutes);
+    string SaveMinutes(MeetingSession session, MinutesDocument minutes, MinutesExportFormat exportFormat = MinutesExportFormat.Word);
     IReadOnlyList<MeetingSessionSummary> ListRecentSessions(int count);
     MeetingSession? LoadSession(string sessionId);
     MinutesDocument? LoadMinutes(MeetingSession session);
     MeetingSessionDetails? LoadDetails(string sessionId);
+}
+
+public enum MinutesExportFormat
+{
+    Word,
+    Pdf
 }
 
 public sealed record MeetingSessionSummary(

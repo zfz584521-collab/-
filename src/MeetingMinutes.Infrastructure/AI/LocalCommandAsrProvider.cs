@@ -24,16 +24,85 @@ public sealed class LocalCommandAsrProvider : IASRProvider
         }
 
         var transcript = new Transcript();
+        var failures = new List<string>();
         foreach (var audioFile in audioFiles)
         {
-            var output = await RunCommandAsync(audioFile, cancellationToken);
-            foreach (var segment in ParseOutput(output, audioFile))
+            if (!IsUsableAudioFile(audioFile))
             {
-                transcript.Segments.Add(segment);
+                continue;
+            }
+
+            try
+            {
+                var output = await RunCommandAsync(audioFile, cancellationToken);
+                foreach (var segment in ParseOutput(output, audioFile))
+                {
+                    transcript.Segments.Add(segment);
+                }
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{Path.GetFileName(audioFile)}: {ex.Message}");
             }
         }
 
+        if (transcript.Segments.Count == 0 && failures.Count > 0)
+        {
+            throw new InvalidOperationException("本地 ASR 未转写出有效内容：" + string.Join("；", failures));
+        }
+
         return transcript;
+    }
+
+    private static bool IsUsableAudioFile(string audioFile)
+    {
+        var fullPath = Path.GetFullPath(audioFile);
+        if (!File.Exists(fullPath))
+        {
+            return false;
+        }
+
+        var fileInfo = new FileInfo(fullPath);
+        if (fileInfo.Length < 4096)
+        {
+            return false;
+        }
+
+        return !Path.GetExtension(fullPath).Equals(".wav", StringComparison.OrdinalIgnoreCase) ||
+            HasWavData(fullPath);
+    }
+
+    private static bool HasWavData(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: false);
+            if (stream.Length < 44 ||
+                new string(reader.ReadChars(4)) != "RIFF")
+            {
+                return false;
+            }
+
+            stream.Position = 12;
+            while (stream.Position + 8 <= stream.Length)
+            {
+                var chunkId = new string(reader.ReadChars(4));
+                var chunkSize = reader.ReadUInt32();
+                if (chunkId == "data")
+                {
+                    return chunkSize >= 2048;
+                }
+
+                stream.Position = Math.Min(stream.Length, stream.Position + chunkSize + (chunkSize % 2));
+            }
+        }
+        catch
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private async Task<string> RunCommandAsync(string audioFile, CancellationToken cancellationToken)
@@ -56,6 +125,7 @@ public sealed class LocalCommandAsrProvider : IASRProvider
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        ApplyEnvironment(startInfo);
 
         using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         var stdout = new StringBuilder();
@@ -116,6 +186,26 @@ public sealed class LocalCommandAsrProvider : IASRProvider
             ? Path.GetDirectoryName(audioFile) ?? Environment.CurrentDirectory
             : Path.GetFullPath(_options.LocalWorkingDirectory);
 
+    private void ApplyEnvironment(ProcessStartInfo startInfo)
+    {
+        if (!string.IsNullOrWhiteSpace(_options.ApiKey))
+        {
+            startInfo.Environment["DEDAO_BRAIN_API_KEY"] = _options.ApiKey;
+            startInfo.Environment["MEETING_MINUTES_ASR_API_KEY"] = _options.ApiKey;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_options.Model))
+        {
+            startInfo.Environment["DEDAO_BRAIN_MODEL"] = _options.Model;
+            startInfo.Environment["MEETING_MINUTES_ASR_MODEL"] = _options.Model;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_options.AppId))
+        {
+            startInfo.Environment["DEDAO_BRAIN_CLI_ID"] = _options.AppId;
+        }
+    }
+
     private static string ExpandTemplate(string template, string audioFile)
     {
         var fileName = Path.GetFileName(audioFile);
@@ -171,9 +261,7 @@ public sealed class LocalCommandAsrProvider : IASRProvider
                     GetDouble(item, "confidence")));
             }
 
-            return segments.Count == 0
-                ? [BuildPlainTextSegment(output, audioFile)]
-                : segments;
+            return segments;
         }
 
         var rootText = GetString(root, "text") ?? GetString(root, "result") ?? GetString(root, "transcript");
